@@ -3,6 +3,12 @@
 All notable changes to SC4MCP are listed here, newest first. Versions follow
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- Fixed: lot occupancy, jailed percent, police station efficiency and power plant efficiency and condition were read
+  with the wrong signature, which gave wrong values and could corrupt the stack. The game returns these as
+  `SC4Percentage` through a hidden pointer; the gzcom-dll headers declare `float` or `uint32_t`.
+
 ## 1.5.0
 
 - Game commands: SC4MCP runs the game's own command system (the commands of Lua test scripts and of the

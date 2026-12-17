@@ -185,7 +185,7 @@ namespace
 				}
 				if (lot->GetNeedsPower() && !lot->GetHasPower()) ++unpowered;
 				if (growable && !lot->HasRoadAccess()) ++noRoad;
-				if (growable && lot->GetState() == cISC4Lot::HabitationState::Occupied && lot->GetOccupancy() < 0.5f) ++lowOccupancy;
+				if (growable && lot->GetState() == cISC4Lot::HabitationState::Occupied && PercentageGetter(lot, kLotGetOccupancy) < 0.5f) ++lowOccupancy;
 			}
 		}
 		out["lots"] = json{ {"by_state", states}, {"growable", growables}, {"unpowered", unpowered}, {"growable_without_road_access", noRoad},
@@ -279,7 +279,7 @@ namespace
 			const uint32_t state = static_cast<uint32_t>(lot->GetState());
 			static const char* const kStates[] = { "created", "ready", "constructing", "occupied", "vacant", "destructing", "destroyed" };
 			out["state"] = state < 7 ? kStates[state] : "unknown";
-			out["occupancy_percent"] = lot->GetOccupancy() * 100.0f;
+			out["occupancy_percent"] = PercentageGetter(lot, kLotGetOccupancy) * 100.0f;
 			if (lot->GetState() == cISC4Lot::HabitationState::Vacant)
 			{
 				const int32_t reason = static_cast<int32_t>(lot->GetVacateReason());
@@ -288,7 +288,7 @@ namespace
 			}
 			if (lot->GetNeedsPower() && !lot->GetHasPower()) reasons.push_back("The lot needs power and has none.");
 			if (!lot->HasRoadAccess() && zone >= 1 && zone <= 9) reasons.push_back("The lot has no road access.");
-			if (lot->GetState() == cISC4Lot::HabitationState::Occupied && lot->GetOccupancy() < 0.5f) reasons.push_back("The building is less than half occupied: demand for its type is weak here.");
+			if (lot->GetState() == cISC4Lot::HabitationState::Occupied && PercentageGetter(lot, kLotGetOccupancy) < 0.5f) reasons.push_back("The building is less than half occupied: demand for its type is weak here.");
 		}
 		else if (zone >= 1 && zone <= 9 && zones)
 		{

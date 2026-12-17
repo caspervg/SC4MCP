@@ -81,6 +81,21 @@ namespace ToolsCommon
 	// Accepts 1234, "1234", "0x4D2". Throws std::invalid_argument for anything else.
 	uint32_t ParseId(const json& value);
 
+	// Calls a getter that returns SC4Percentage (one float) by value, which MSVC writes through a hidden pointer. The
+	// gzcom-dll headers declare these as float or uint32_t, so calling them through the header corrupts the stack.
+	template <typename... Args>
+	float PercentageGetter(void* object, size_t slot, Args... args)
+	{
+		using Getter = float* (__thiscall*)(void*, float*, Args...);
+		float result = 0;
+		(*reinterpret_cast<Getter**>(object))[slot](object, &result, args...);
+		return result;
+	}
+	// vtable slots of those getters (1.1.641, checked in the disassembly).
+	constexpr size_t kLotGetOccupancy = 61;
+	constexpr size_t kPoliceGetStationEfficiency = 25, kPoliceGetJailedPercentage = 36;
+	constexpr size_t kPowerGetPlantEfficiency = 45, kPowerGetPlantCondition = 46;
+
 	// Runs work on the game thread and returns its JSON result; sets isError on a timeout or an "error" key.
 	json OnGameThread(const std::function<json()>& work, bool& isError);
 
