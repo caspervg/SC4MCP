@@ -5,6 +5,7 @@
 #pragma once
 #include "Tools.h"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -87,7 +88,7 @@ namespace ToolsCommon
 	uint32_t ParseId(const json& value);
 
 	// Runs work on the game thread and returns its JSON result; sets isError on a timeout or an "error" key.
-	json OnGameThread(const std::function<json()>& work, bool& isError);
+	json OnGameThread(const std::function<json()>& work, bool& isError, std::chrono::milliseconds timeout = std::chrono::milliseconds(10000));
 
 	// A handler that runs work on the game thread.
 	Handler GameThread(std::function<json(const json& arguments)> work);

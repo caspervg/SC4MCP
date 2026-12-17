@@ -155,14 +155,14 @@ namespace ToolsCommon
 		throw std::invalid_argument("expected a number or a hex string");
 	}
 
-	json OnGameThread(const std::function<json()>& work, bool& isError)
+	json OnGameThread(const std::function<json()>& work, bool& isError, std::chrono::milliseconds timeout)
 	{
 		std::string text;
 		const bool ran = MainThreadQueue::Run([&]() -> std::string
 		{
 			try { return work().dump(); }
 			catch (const std::exception& error) { return Error(std::string("Game thread: ") + error.what()).dump(); }
-		}, text);
+		}, text, timeout);
 		if (!ran)
 		{
 			isError = true;

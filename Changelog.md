@@ -5,10 +5,15 @@ All notable changes to SC4MCP are listed here, newest first. Versions follow
 
 ## Unreleased
 
-- Code mode, on by default (`CodeMode=1`): the client gets `search`, `execute` and `execute_write` instead of the 68
+- Code mode, on by default (`CodeMode=1`): the client gets `search`, `execute` and `execute_write` instead of the 72
   tools. Scripts in JavaScript (QuickJS-ng) call the tools as `sc4.<tool>(args)` and return only what they select.
   `search` gives the TypeScript argument and result types of each tool. `execute_write` asks once per script for
   the changes. Scripts are saved in `SC4MCP_scripts`. `CodeMode=0` gives the tools as before.
+- New tools: `set_altitude` (terrain vertices, can be undone), `apply_terrain_brush` (the game's terrain brushes, with
+  a size cap), `place_building` and `place_text_decal`. `save_city` gets `quick`.
+- Fixed: game commands with arguments (for example `GetCellAltitude 10 20`) failed with "no command registered".
+  This broke `get_terrain`, `place_lot`, `place_network`, `demolish`, `set_terrain` and `run_game_command`.
+- Fixed: `save_city` reported a timeout when the save took longer than 10 seconds.
 
 ## 1.5.0
 

@@ -381,13 +381,13 @@ namespace
 
 	// ------------------------------------------------------------------------------------------------- save
 
-	json SaveCity()
+	json SaveCity(bool quick)
 	{
 		cISC4AppPtr app;
 		if (!app || !app->GetCity()) return NoCity();
-		const bool requested = app->RequestSaveCity(false, false);
-		McpLog::Write("save_city: %s", requested ? "requested" : "refused");
-		return json{ {"requested", requested}, {"note", "The game saves the city on its next frames, as with Ctrl+S."} };
+		const bool requested = app->RequestSaveCity(false, quick);
+		McpLog::Write("save_city: %s%s", requested ? "requested" : "refused", quick ? " (quick)" : "");
+		return json{ {"requested", requested}, {"quick", quick}, {"note", "RequestSaveCity returns when the game has written the save."} };
 	}
 
 	// ------------------------------------------------------------------------------------------------- zoning
@@ -575,9 +575,11 @@ namespace ToolsCommon
 			" | { id: string; name: string; before: boolean; on: boolean; ok: boolean; monthly_adjusted_income: number }" });
 
 		tools.push_back({ "save_city",
-			"Saves the open city, as Ctrl+S does.",
-			Schema(json::object()), Permission::Control, GameThread([](const json&) { return SaveCity(); }),
-			"{ requested: boolean; note: string }" });
+			"Saves the open city, as Ctrl+S does. quick=true saves faster without updating the region view (as the game's SaveCityQuick).",
+			Schema({ {"quick", {{"type", "boolean"}}} }), Permission::Control,
+			// Saving runs within the call and can take longer than the default wait.
+			[](const json& arguments, bool& isError, const Tools::Context&) { return OnGameThread([&] { return SaveCity(arguments.value("quick", false)); }, isError, std::chrono::minutes(2)); },
+			"{ requested: boolean; quick: boolean; note: string }" });
 
 		tools.push_back({ "place_zone",
 			"Zones (or dezones, zone=none) a rectangle of cells, like the game's zone tools: zone is residential_low/medium/high, commercial_low/medium/high, agriculture, industrial_medium/high or none. Developed lots in the rectangle are refused unless allow_demolition=true, because changing their zone demolishes them; plopped buildings are never touched. At most 64 x 64 cells. Asks for confirmation; dry_run=true only previews.",

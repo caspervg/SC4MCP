@@ -71,7 +71,7 @@ every such change asks for a confirmation first.
 
 ## Code mode
 
-By default (`CodeMode=1` in `SC4MCP.ini`), a client gets only three tools instead of the 68 tools below:
+By default (`CodeMode=1` in `SC4MCP.ini`), a client gets only three tools instead of the 72 tools below:
 
 - `search` finds tools by name or by words, and returns their TypeScript signatures: the argument and result types.
   An empty query lists all tool names.
@@ -161,7 +161,7 @@ placed in late folders on purpose.
 |---|---|---|---|
 | `set_speed` | `speed` (0-4) | Pause (0) or run at speed 1 to 4; returns the state once the game has applied it. | `AllowControl=1` |
 | `wait_months` | `months` (1-120), `speed` (1-4), `timeout_seconds` (5-600, default 50) | Runs N game months, then pauses and returns the city status. Sends progress notifications. | `AllowControl=1` |
-| `save_city` | - | Saves the city, as Ctrl+S. | `AllowControl=1` |
+| `save_city` | `quick` | Saves the city, as Ctrl+S; `quick=true` saves as `SaveCityQuick`. | `AllowControl=1` |
 | `set_funding` | `department`, `percent` | Funding slider of a budget department. | `AllowControl=1` |
 | `set_building_funding` | `x`, `z`, `percent`, `purpose` (optional) | Local funding of one building. | `AllowControl=1` |
 | `set_tax` | `type` (`r_low`... `i_hightech`, `residential`, `commercial`, `industrial`, `all`), `rate` (0-20) | Tax rate, in 0.1 steps. | `AllowControl=1` |
@@ -196,6 +196,10 @@ commands directly through the game's command server: no command line argument an
 | `demolish` | `x1`, `z1`, `x2`, `z2`, `effect`, `allow_plopped` | Demolishes a rectangle of up to 64 x 64 cells; plopped buildings only with `allow_plopped=true`. | `AllowBuild=1` |
 | `place_flora` | `flora`, `x`, `z` | Places a tree or shrub at the centre of a cell, through the flora simulator (the game's `PlaceFlora` command is broken). | `AllowBuild=1` |
 | `set_terrain` | `x1`, `z1`, `x2`, `z2` + `altitude`, or `sea_level`; `allow_demolition` | Sets the altitude of up to 64 x 64 cells, or the sea level; cells with lots only with `allow_demolition=true`. | `AllowBuild=1` |
+| `set_altitude` | `points` (`x`, `z`, `altitude`), `allow_demolition` | Sets the altitude of up to 4096 terrain vertices, for slopes and shapes; `undo_last_change` restores them. | `AllowBuild=1` |
+| `apply_terrain_brush` | `brush`, `x1`, `z1`, `x2`, `z2`, `radius`, `strength`, `allow_large`, `allow_demolition` | One stroke of a game terrain brush (mountain, valley, level, smooth...); previews the affected cells. A radius above 8 cells, a stroke above 32 cells or a strength above 2 only with `allow_large=true`. | `AllowBuild=1` |
+| `place_building` | `building`, `x`, `z` | Places a building without a lot by its building exemplar instance ID (the game's `PlaceBuilding` command is broken). | `AllowBuild=1` |
+| `place_text_decal` | `text`, `x`, `z`, `height`, `color` | Writes text on the ground, as the game's `TextDecal` command. | `AllowBuild=1` |
 | `set_city_info` | `city_name`, `mayor_name` | Renames the city and the mayor. | `AllowControl=1` |
 | `run_game_command` | `command` | Runs any command line, after its class is checked (see below). | `AllowControl=1` |
 
@@ -510,7 +514,7 @@ timeout on progress then never cut the call. Other clients may stop waiting earl
 | `Port` | `8765` | TCP port on `127.0.0.1`. Change it if another program uses 8765. |
 | `AllowControl` | `1` | `0` removes `set_speed`, `wait_months`, `save_city`, `set_funding`, `set_building_funding`, `set_tax`, `set_ordinance`, `set_city_info`, `load_region`, `load_city`, `exit_to_region` and `run_game_command`. |
 | `AllowCheats` | `1` | `0` removes `run_cheat` and refuses the commands of other DLL plugins in `run_game_command`. |
-| `AllowBuild` | `1` | `0` removes `place_zone`, `place_lot`, `place_network`, `demolish`, `place_flora` and `set_terrain`, and refuses the build commands of `run_game_command`. |
+| `AllowBuild` | `1` | `0` removes `place_zone`, `place_lot`, `place_network`, `demolish`, `place_flora`, `set_terrain`, `set_altitude`, `apply_terrain_brush`, `place_building` and `place_text_decal`, and refuses the build commands of `run_game_command`. |
 | `AllowDangerousCommands` | `0` | `1` lets `run_game_command` run the dangerous game commands (quit, scripts, browser, files at any path, window commands). `CreateException` is never run. |
 | `ReadOnly` | `0` | `1` turns off `AllowControl`, `AllowCheats`, `AllowBuild` and `AllowDangerousCommands` at once. |
 | `ConfirmChanges` | `1` | Tools that change the city ask for a confirmation (see [Tools](#tools)); `0` applies at once. |

@@ -18,6 +18,7 @@
 #include "cIGZCommandParameterSet.h"
 #include "cIGZCommandServer.h"
 #include "cIGZVariant.h"
+#include "cISC4BuildingDevelopmentSimulator.h"
 #include "cISC4FloraSimulator.h"
 #include "cISC4App.h"
 #include "cISC4City.h"
@@ -27,6 +28,7 @@
 #include "cISC4LotManager.h"
 #include "cISC4Occupant.h"
 #include "cISC4ZoneManager.h"
+#include "cISTETerrain.h"
 #include "cRZBaseString.h"
 #include "GZServPtrs.h"
 #include "SC4Vector.h"
@@ -364,7 +366,8 @@ namespace
 		if (name.empty()) return Error("Empty command.");
 		const uint32_t length = static_cast<uint32_t>(line.size());
 
-		if (server->GetCommandIDFromCommandString(line.c_str(), static_cast<int32_t>(length)) == 0)
+		// The lookup takes the command name alone: with the arguments after it, no command matches.
+		if (server->GetCommandIDFromCommandString(name.c_str(), static_cast<int32_t>(name.size())) == 0)
 		{
 			const KnownCommand* known = FindKnown(name);
 			std::string message = "The game has no command \"" + name + "\" registered now.";
@@ -875,6 +878,230 @@ namespace
 		return plan;
 	}
 
+	// ------------------------------------------------------------------------------------------------- vertex altitude
+
+	std::string Describe(const json& plan);
+
+	// The SetAltitude game command is broken in 1.1.641 (cSTETerrain::DoMessage at 0x0074A470 passes x / 16 as both
+	// vertex coordinates and drops z), so set_altitude calls cISTETerrain::SetAltitudeAtVertex directly.
+	json PlanAltitude(const json& arguments)
+	{
+		cISC4City* city = City();
+		if (!city) return NoCity();
+		cISTETerrain* terrain = city->GetTerrain();
+		if (!terrain) return Error("Terrain unavailable.");
+		const json& points = arguments.at("points");
+		if (!points.is_array() || points.empty() || points.size() > 4096) return Error("points must be a list of 1 to 4096 {x, z, altitude} vertices.");
+		const int32_t cellsX = city->CellCountX(), cellsZ = city->CellCountZ();
+		Rect r{ cellsX, cellsZ, -1, -1 };
+		double low = 1e30, high = -1e30, newLow = 1e30, newHigh = -1e30;
+		for (const json& p : points)
+		{
+			const int32_t x = p.at("x").get<int32_t>(), z = p.at("z").get<int32_t>();
+			const double altitude = p.at("altitude").get<double>();
+			if (x < 0 || z < 0 || x > cellsX || z > cellsZ) return Error("Vertex (" + std::to_string(x) + ", " + std::to_string(z) + ") is outside the city: vertices go from 0 to the number of cells.");
+			if (altitude < 0 || altitude > 5000) return Error("altitude must be between 0 and 5000 metres.");
+			const double current = terrain->GetAltitudeAtVertex(x, z);
+			low = std::min(low, current);
+			high = std::max(high, current);
+			newLow = std::min(newLow, altitude);
+			newHigh = std::max(newHigh, altitude);
+			// A vertex is a corner of up to 4 cells.
+			r = { std::min(r.x1, std::max(x - 1, 0)), std::min(r.z1, std::max(z - 1, 0)), std::max(r.x2, std::min(x, cellsX - 1)), std::max(r.z2, std::min(z, cellsZ - 1)) };
+		}
+		size_t lots = 0, plopped = 0;
+		json plan{ {"action", "set_altitude"}, {"vertices", points.size()}, {"cells_touched", RectJson(r)},
+			{"current_altitude", json{ {"min", low}, {"max", high} }}, {"new_altitude", json{ {"min", newLow}, {"max", newHigh} }} };
+		plan["lots"] = LotsIn(city, r, lots, plopped);
+		plan["lots_affected"] = lots;
+		if (newLow < terrain->GetSeaLevel()) plan["warning"] = "Some vertices go below the sea level: those cells will be under water.";
+		if (lots > 0 && !arguments.value("allow_demolition", false))
+		{
+			plan["error"] = "The vertices touch " + std::to_string(lots) + " lot(s); changing the terrain under them can destroy them. Pass allow_demolition=true to do it anyway.";
+		}
+		return plan;
+	}
+
+	json ApplyAltitude(const json& arguments)
+	{
+		json plan = PlanAltitude(arguments);
+		if (plan.contains("error")) return plan;
+		cISTETerrain* terrain = City()->GetTerrain();
+		// Restored in reverse order, so a vertex given twice ends at its first altitude.
+		json undo = json::array();
+		for (const json& p : arguments["points"])
+		{
+			const int32_t x = p["x"].get<int32_t>(), z = p["z"].get<int32_t>();
+			undo.insert(undo.begin(), json{ {"x", x}, {"z", z}, {"altitude", terrain->GetAltitudeAtVertex(x, z)} });
+			terrain->SetAltitudeAtVertex(x, z, p["altitude"].get<float>());
+		}
+		McpLog::Write("set_altitude: %u vertices", static_cast<unsigned>(undo.size()));
+		RecordChange(Describe(plan), json::array({ json{ {"tool", "set_altitude"}, {"arguments", json{ {"points", undo}, {"allow_demolition", true} }} } }));
+		plan["applied"] = true;
+		return plan;
+	}
+
+	// ------------------------------------------------------------------------------------------------- terrain brush
+
+	// The terrain brushes of SimCity_1.dat (exemplars of group 0x6A01FC2A, by instance ID).
+	struct Brush { const char* name; uint32_t id; };
+	constexpr Brush kBrushes[] = {
+		{ "GodMountainDefault", 0x6A33E1BA }, { "GodMountainHill", 0xAA33E18F }, { "GodMountainSteepHills", 0x6A33E1DB },
+		{ "GodMountainMesa", 0xEA312EF9 }, { "CliffRidge", 0xEA33E145 }, { "VolcanoBrush", 0xCA313035 },
+		{ "GodValleyDefault", 0x2A33E1A3 }, { "GodValleySoft", 0x8A33E159 }, { "GodValleySteep", 0x6A33E168 },
+		{ "CanyonBrush", 0xCA33E1CC }, { "CanyonSoftBrush", 0xEA312F77 }, { "CraterBrush", 0x8A33E17A },
+		{ "GodValleyLake", 0xEB70C719 }, { "GodValleyRain", 0xCB8D4CA7 }, { "GodValleySpring", 0x4B9539D1 },
+		{ "LevelBrush", 0x2A312F97 }, { "SuperLevelBrush", 0xCA835E0E }, { "SmoothingBrush", 0xEA313BB9 },
+		{ "PlainsBrush", 0xEA393C05 }, { "ErosionBrush", 0x6A4BAAFA },
+		{ "MayorMountainHill", 0xEA33E2FD }, { "MayorValleyDefault", 0x0A33E37B }, { "MayorLevelBrush", 0x4A524342 },
+	};
+
+	std::string BrushNames()
+	{
+		std::string names;
+		for (const Brush& brush : kBrushes) names += (names.empty() ? "" : ", ") + std::string(brush.name);
+		return names;
+	}
+
+	// ApplyTerrainBrush <brush> <x1> <z1> <x2> <z2> [strength] [radius scaling] (cSTETerrain::DoMessage at 0x0074A470):
+	// positions in metres, one brush stroke from the first point to the second. cISTETerrain::BrushRadius gives the brush
+	// diameter in metres for the current camera zoom (measured: a scaling of radius * 16 / BrushRadius reached half the
+	// radius), so the tool sets the radius scaling from a radius in cells.
+	json PlanBrush(const json& arguments)
+	{
+		cISC4City* city = City();
+		if (!city) return NoCity();
+		cISTETerrain* terrain = city->GetTerrain();
+		if (!terrain) return Error("Terrain unavailable.");
+		const json& given = arguments.at("brush");
+		uint32_t id = 0;
+		std::string name;
+		if (given.is_string())
+		{
+			for (const Brush& brush : kBrushes)
+			{
+				if (Lower(brush.name) == Lower(given.get<std::string>())) { id = brush.id; name = brush.name; }
+			}
+		}
+		if (id == 0 && given.is_string() && given.get<std::string>().rfind("0x", 0) != 0) return Error("Unknown brush \"" + given.get<std::string>() + "\". Brushes: " + BrushNames() + ", or an exemplar ID.");
+		if (id == 0) id = ParseId(given);
+		const int32_t x1 = arguments.at("x1").get<int32_t>(), z1 = arguments.at("z1").get<int32_t>();
+		const int32_t x2 = arguments.value("x2", x1), z2 = arguments.value("z2", z1);
+		if (!InCity(city, x1, z1) || !InCity(city, x2, z2)) return Error("Both ends of the stroke must be inside the city.");
+		const int32_t radius = arguments.value("radius", 4);
+		const double strength = arguments.value("strength", 1.0);
+		const int32_t length = std::max(std::abs(x2 - x1), std::abs(z2 - z1));
+		if (radius < 1 || radius > 64 || length > 256 || strength <= 0 || strength > 10) return Error("radius must be 1 to 64 cells, the stroke at most 256 cells and strength above 0 and at most 10.");
+		if (!arguments.value("allow_large", false) && (radius > 8 || length > 32 || strength > 2))
+		{
+			return Error("This brush stroke is large (radius above 8 cells, stroke above 32 cells or strength above 2). Pass allow_large=true to do it anyway.");
+		}
+		const double width = terrain->BrushRadius(id);
+		if (width <= 0) return Error("The brush has no width.");
+		const double scaling = radius * 32.0 / width;
+		// One cell more than the radius: the soft edge of a brush can reach it.
+		const int32_t reach = radius + 1;
+		const Rect r{ std::max(std::min(x1, x2) - reach, 0), std::max(std::min(z1, z2) - reach, 0),
+			std::min(std::max(x1, x2) + reach, static_cast<int32_t>(city->CellCountX()) - 1), std::min(std::max(z1, z2) + reach, static_cast<int32_t>(city->CellCountZ()) - 1) };
+		json plan{ {"action", "apply_terrain_brush"}, {"brush", Hex(id)}, {"from", json{ {"x", x1}, {"z", z1} }}, {"to", json{ {"x", x2}, {"z", z2} }},
+			{"radius", radius}, {"strength", strength}, {"brush_width_m", width}, {"radius_scaling", scaling}, {"affected_rect", RectJson(r)},
+			{"affected_cells", (r.x2 - r.x1 + 1) * (r.z2 - r.z1 + 1)} };
+		if (!name.empty()) plan["name"] = name;
+		else plan["note"] = "Not a brush of SimCity_1.dat. An unknown brush ID does nothing.";
+		double low = 1e30, high = -1e30;
+		const int32_t step = std::max(1, std::max(r.x2 - r.x1, r.z2 - r.z1) / 32);
+		for (int32_t z = r.z1; z <= r.z2 + 1; z += step)
+		{
+			for (int32_t x = r.x1; x <= r.x2 + 1; x += step)
+			{
+				const double a = terrain->GetAltitudeAtVertex(x, z);
+				low = std::min(low, a);
+				high = std::max(high, a);
+			}
+		}
+		plan["current_altitude"] = json{ {"min", low}, {"max", high} };
+		size_t lots = 0, plopped = 0;
+		plan["lots"] = LotsIn(city, r, lots, plopped);
+		plan["lots_affected"] = lots;
+		plan["command"] = "ApplyTerrainBrush " + std::to_string(id) + " " + Num(x1 * 16.0 + 8.0) + " " + Num(z1 * 16.0 + 8.0) + " " + Num(x2 * 16.0 + 8.0) + " "
+			+ Num(z2 * 16.0 + 8.0) + " " + Num(strength) + " " + Num(scaling);
+		if (lots > 0 && !arguments.value("allow_demolition", false))
+		{
+			plan["error"] = "The affected area contains " + std::to_string(lots) + " lot(s); the brush can destroy them. Pass allow_demolition=true to do it anyway.";
+		}
+		return plan;
+	}
+
+	// ------------------------------------------------------------------------------------------------- buildings
+
+	json PlanBuilding(const json& arguments)
+	{
+		cISC4City* city = City();
+		if (!city) return NoCity();
+		const uint32_t id = ParseId(arguments.at("building"));
+		const int32_t x = arguments.at("x").get<int32_t>(), z = arguments.at("z").get<int32_t>();
+		if (!InCity(city, x, z)) return Error("The cell is outside the city.");
+		cISC4BuildingDevelopmentSimulator* simulator = city->GetBuildingDevelopmentSimulator();
+		if (!simulator) return Error("Building development simulator unavailable.");
+		const float wx = x * 16.0f + 8.0f, wz = z * 16.0f + 8.0f;
+		json plan{ {"action", "place_building"}, {"building", Hex(id)}, {"x", x}, {"z", z}, {"world_x", wx}, {"world_z", wz} };
+		plan["location_ok"] = simulator->LocationIsOKForNewBuilding(id, wx, wz);
+		if (!plan["location_ok"].get<bool>()) plan["warning"] = "The game says that this place is not OK for the building: it will probably refuse it.";
+		return plan;
+	}
+
+	// The PlaceBuilding game command (handler at 0x0069CD8B) builds the position as {x, z, -1.0}, as the broken
+	// PlaceFlora command does, so the building is added through AddNewBuildingOccupant with {x, altitude, z}.
+	json ApplyBuilding(const json& arguments)
+	{
+		json plan = PlanBuilding(arguments);
+		if (plan.contains("error")) return plan;
+		cISC4City* city = City();
+		const float wx = plan["world_x"].get<float>(), wz = plan["world_z"].get<float>();
+		cISTETerrain* terrain = city->GetTerrain();
+		float position[3] = { wx, terrain ? terrain->GetAltitude(wx, wz) : 0.0f, wz };
+		const bool placed = city->GetBuildingDevelopmentSimulator()->AddNewBuildingOccupant(ParseId(arguments.at("building")), position, 2);
+		McpLog::Write("place_building: %s at (%d, %d) %s", plan["building"].get<std::string>().c_str(), plan["x"].get<int>(), plan["z"].get<int>(), placed ? "placed" : "refused");
+		if (!placed) return Error("The game refused the building (unknown building ID, or the place is taken?).");
+		RecordChange(Describe(plan), json::array());
+		plan["applied"] = true;
+		return plan;
+	}
+
+	// ------------------------------------------------------------------------------------------------- text decals
+
+	// TextDecal <text> <x> <z> [height 1-8] [r g b a] (handler at 0x004A34E0): positions in metres; the colour is read
+	// only when all four components are given.
+	json PlanTextDecal(const json& arguments)
+	{
+		cISC4City* city = City();
+		if (!city) return NoCity();
+		const std::string text = arguments.at("text").get<std::string>();
+		if (text.empty() || text.size() > 64 || text.find('"') != std::string::npos) return Error("text must be 1 to 64 characters, without double quotes.");
+		const int32_t x = arguments.at("x").get<int32_t>(), z = arguments.at("z").get<int32_t>();
+		if (!InCity(city, x, z)) return Error("The cell is outside the city.");
+		const double height = arguments.value("height", 1.0);
+		if (height < 1 || height > 8) return Error("height must be 1 to 8.");
+		static const std::pair<const char*, uint32_t> kColors[] = { {"white", 0xFFFFFF}, {"black", 0x000000}, {"red", 0xFF0000}, {"green", 0x00C000},
+			{"blue", 0x0000FF}, {"yellow", 0xFFFF00}, {"orange", 0xFF8000} };
+		const std::string color = Lower(arguments.value("color", std::string("white")));
+		uint32_t rgb = 0xFFFFFFFF;
+		for (const auto& [colorName, value] : kColors)
+		{
+			if (color == colorName) rgb = value;
+		}
+		if (rgb == 0xFFFFFFFF)
+		{
+			if (color.size() != 7 || color[0] != '#') return Error("color must be white, black, red, green, blue, yellow, orange or #RRGGBB.");
+			rgb = static_cast<uint32_t>(std::strtoul(color.c_str() + 1, nullptr, 16));
+		}
+		const double wx = x * 16.0 + 8.0, wz = z * 16.0 + 8.0;
+		json plan{ {"action", "place_text_decal"}, {"text", text}, {"x", x}, {"z", z}, {"height", height}, {"color", color} };
+		plan["command"] = "TextDecal " + Quote(text) + " " + Num(wx) + " " + Num(wz) + " " + Num(height) + " " + Num(((rgb >> 16) & 0xFF) / 255.0) + " "
+			+ Num(((rgb >> 8) & 0xFF) / 255.0) + " " + Num((rgb & 0xFF) / 255.0) + " 1";
+		return plan;
+	}
+
 	// ------------------------------------------------------------------------------------------------- city info
 
 	json PlanCityInfo(const json& arguments)
@@ -944,6 +1171,14 @@ namespace
 			if (plan.contains("new_sea_level")) return "Set the sea level to " + Num(plan["new_sea_level"].get<double>()) + " m";
 			return "Set the altitude of " + std::to_string(plan.value("cells", 0)) + " cells to " + Num(plan["new_altitude"].get<double>()) + " m";
 		}
+		if (action == "set_altitude") return "Set the altitude of " + std::to_string(plan.value("vertices", 0)) + " terrain vertices";
+		if (action == "apply_terrain_brush")
+		{
+			return "Apply the terrain brush " + plan.value("name", plan.value("brush", std::string())) + " with a radius of " + std::to_string(plan.value("radius", 0)) + " cells over "
+				+ std::to_string(plan.value("affected_cells", 0)) + " cells";
+		}
+		if (action == "place_building") return "Place the building " + plan.value("building", std::string()) + " at (" + std::to_string(plan.value("x", 0)) + ", " + std::to_string(plan.value("z", 0)) + ")";
+		if (action == "place_text_decal") return "Write \"" + plan.value("text", std::string()) + "\" on the ground at (" + std::to_string(plan.value("x", 0)) + ", " + std::to_string(plan.value("z", 0)) + ")";
 		if (action == "set_city_info")
 		{
 			std::string text = "Rename";
@@ -1266,6 +1501,39 @@ namespace ToolsCommon
 			"{ action: string; current_sea_level?: number; new_sea_level?: number; rect?: { x1: number; z1: number; x2: number; z2: number }; cells?: number;"
 			" current_altitude_corners?: { min: number; max: number }; new_altitude?: number; lots?: { x: number; z: number; building: string; plopped: boolean }[];"
 			" lots_affected?: number; warning?: string; command: string; " + kPlanToolTail });
+
+		tools.push_back({ "set_altitude",
+			"Sets the altitude (metres) of terrain vertices, for slopes and shapes that set_terrain cannot make: points = [{x, z, altitude}], at most 4096. Vertices are cell corners, from 0 to the number of cells. Lots on the touched cells are refused unless allow_demolition=true. Asks for confirmation; dry_run=true only previews. undo_last_change restores the old altitudes.",
+			Schema(WithConfirm({ {"points", json{ {"type", "array"}, {"items", json{ {"type", "object"}, {"properties", json{ {"x", {{"type", "integer"}}}, {"z", {{"type", "integer"}}},
+				{"altitude", {{"type", "number"}}} }} }} }}, {"allow_demolition", {{"type", "boolean"}}} }), json::array({ "points" })), Permission::Build,
+			Guarded(PlanAltitude, ApplyAltitude, [](const json& p) { return Describe(p) + "?"; }),
+			"{ action: string; vertices: number; cells_touched: { x1: number; z1: number; x2: number; z2: number }; current_altitude: { min: number; max: number };"
+			" new_altitude: { min: number; max: number }; lots: { x: number; z: number; building: string; plopped: boolean }[]; lots_affected: number; warning?: string; "
+			+ kPreviewFlags + "; applied?: boolean }" });
+
+		tools.push_back({ "apply_terrain_brush",
+			"Applies a terrain brush of the game (as the god and mayor mode terrain tools) in one stroke from cell (x1, z1) to (x2, z2) (default: one spot): brush is a name ("
+			+ BrushNames() + ") or a brush exemplar ID. radius in cells (default 4), strength multiplier (default 1). Strokes with a radius above 8 cells, a length above 32 cells or a strength above 2 are refused unless allow_large=true; lots in the affected area unless allow_demolition=true. Previews the affected cells and their current altitude. Asks for confirmation; dry_run=true only previews. Cannot be undone.",
+			Schema(WithConfirm({ {"brush", {{"type", "string"}}}, {"x1", {{"type", "integer"}}}, {"z1", {{"type", "integer"}}}, {"x2", {{"type", "integer"}}}, {"z2", {{"type", "integer"}}},
+				{"radius", {{"type", "integer"}, {"minimum", 1}, {"maximum", 64}}}, {"strength", {{"type", "number"}}}, {"allow_large", {{"type", "boolean"}}}, {"allow_demolition", {{"type", "boolean"}}} }),
+				json::array({ "brush", "x1", "z1" })), Permission::Build,
+			PlanTool(PlanBrush),
+			"{ action: string; brush: string; name?: string; note?: string; from: { x: number; z: number }; to: { x: number; z: number }; radius: number; strength: number;"
+			" brush_width_m: number; radius_scaling: number; affected_rect: { x1: number; z1: number; x2: number; z2: number }; affected_cells: number;"
+			" current_altitude: { min: number; max: number }; lots: { x: number; z: number; building: string; plopped: boolean }[]; lots_affected: number; command: string; " + kPlanToolTail });
+
+		tools.push_back({ "place_building",
+			"Places a building without a lot by the instance ID of its building exemplar, at the centre of a cell, through the building development simulator (as the game's PlaceBuilding command, which is broken in 1.1.641). Previews whether the game finds the place OK. Asks for confirmation; dry_run=true only previews. Cannot be undone.",
+			Schema(WithConfirm({ {"building", {{"type", "string"}}}, {"x", {{"type", "integer"}}}, {"z", {{"type", "integer"}}} }), json::array({ "building", "x", "z" })), Permission::Build,
+			Guarded(PlanBuilding, ApplyBuilding, [](const json& p) { return Describe(p) + "?"; }),
+			"{ action: string; building: string; x: number; z: number; world_x: number; world_z: number; location_ok: boolean; warning?: string; " + kPreviewFlags + "; applied?: boolean }" });
+
+		tools.push_back({ "place_text_decal",
+			"Writes text on the ground at the centre of a cell (the game's TextDecal command): text up to 64 characters, height 1 to 8 (default 1), color white (default), black, red, green, blue, yellow, orange or #RRGGBB. Asks for confirmation; dry_run=true only previews. Cannot be undone.",
+			Schema(WithConfirm({ {"text", {{"type", "string"}}}, {"x", {{"type", "integer"}}}, {"z", {{"type", "integer"}}}, {"height", {{"type", "number"}}}, {"color", {{"type", "string"}}} }),
+				json::array({ "text", "x", "z" })), Permission::Build,
+			PlanTool(PlanTextDecal),
+			"{ action: string; text: string; x: number; z: number; height: number; color: string; command: string; " + kPlanToolTail });
 
 		tools.push_back({ "set_city_info",
 			"Renames the city and/or the mayor (SetCityName, SetMayorName). Asks for confirmation; dry_run=true only previews.",
