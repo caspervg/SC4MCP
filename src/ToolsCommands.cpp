@@ -1123,6 +1123,10 @@ namespace
 		return properties;
 	}
 
+	const std::string kCommandResult = "{ command: string; id: string; return_code: number; ok: boolean; status?: number; output: string; values: (string | number | boolean)[] }";
+	const std::string kPreviewFlags = "dry_run?: boolean; confirmation_required?: boolean; cancelled?: boolean; note?: string";
+	const std::string kPlanToolTail = kPreviewFlags + "; applied?: boolean; results?: " + kCommandResult + "[] }";
+
 	// A guarded tool whose apply step runs the plan's command(s).
 	Handler PlanTool(std::function<json(const json&)> plan, bool record = true)
 	{
@@ -1139,7 +1143,9 @@ namespace ToolsCommon
 		tools.push_back({ "list_game_commands",
 			"The game commands registered now (the command system of Lua test scripts and the -NetCommandGenerator socket), including those of other DLL plugins, with their parameter info, SC4MCP class (read, view, control, build, modal, dangerous, forbidden, unknown), a summary for the documented Maxis commands and whether SC4MCP's settings allow them. City commands are registered only in the city view, region commands only in the region view. Filters: contains, class; include_unregistered=true adds the documented commands missing in this view.",
 			Schema({ {"contains", {{"type", "string"}}}, {"class", {{"type", "string"}}}, {"include_unregistered", {{"type", "boolean"}}} }), Permission::Read,
-			GameThread([](const json& arguments) { return ListGameCommands(arguments); }) });
+			GameThread([](const json& arguments) { return ListGameCommands(arguments); }),
+			"{ view: string; count: number; commands: { name: string; class: string; registered: boolean; parameter_info?: string; scope?: string; summary?: string;"
+			" documented?: boolean; allowed: boolean; why_not?: string }[]; classes: string }" });
 
 		tools.push_back({ "query_game_command",
 			"Runs a read or view game command and returns its output text and parsed values, e.g. \"GetCellAltitude 10 20\", \"GetDirectory UserPlugin\", \"GetSimulationDate year month\", \"SetViewTarget cell 64 64\", \"Zoom3\", \"ToggleGridVisibility\". Commands that change the city are refused here: use run_game_command or a dedicated tool.",
@@ -1152,7 +1158,7 @@ namespace ToolsCommon
 				const std::string kind = plan["class"].get<std::string>();
 				if (kind != "read" && kind != "view") return Error("\"" + plan["name"].get<std::string>() + "\" is a " + kind + " command: use run_game_command (it asks for confirmation).");
 				return Execute(line);
-			}) });
+			}), kCommandResult });
 
 		// Read and view commands run at once; the others need their SC4MCP.ini permission and a confirmation.
 		static const Handler guardedCommand = Guarded(
@@ -1186,63 +1192,87 @@ namespace ToolsCommon
 					return OnGameThread([&] { return Execute(line); }, isError);
 				}
 				return guardedCommand(arguments, isError, context);
-			} });
+			},
+			"({ action: string; command: string; name: string; class: string; summary?: string; warning?: string; " + kPreviewFlags + " }) | ("
+				+ kCommandResult + " & { class?: string })" });
 
 		tools.push_back({ "get_game_info",
 			"Game-level information from the game commands: view (region or city), real date and time, frame rate and count, memory use, the game folders (App, Data, Plugin, UserData, UserPlugin, Region, MySim, Album, Temp, TestScripts), camera position and, in a city, name, mayor, established, size, sea level and the simulation date. Works in the region view too.",
-			Schema(json::object()), Permission::Read, GameThread([](const json&) { return GetGameInfo(); }) });
+			Schema(json::object()), Permission::Read, GameThread([](const json&) { return GetGameInfo(); }),
+			"{ app_state: number; view: string; real_date_time?: { date: any; time: any }; frame_rate?: number; frame_count?: number;"
+			" memory_kb?: { ram: number; ram_max: number; page_file: number; page_file_max: number; page_faults: number }; folders: Record<string, string>;"
+			" camera?: { x: number; y: number; z: number }; city?: { name?: string; mayor?: string; established?: any; size_cells?: { x: number; z: number }; sea_level?: number;"
+			" simulation_date?: { year: number; month: number; day: number; day_of_week: number; day_of_year: number; internal: number } } }" });
 
 		tools.push_back({ "get_terrain",
 			"Terrain altitude (metres) of a cell or a rectangle of cells: min, max, average, the cells under the sea level and, up to 1024 samples, the grid (rows by z, columns by x). step samples every N cells; at most 4096 samples.",
 			Schema({ {"x1", {{"type", "integer"}}}, {"z1", {{"type", "integer"}}}, {"x2", {{"type", "integer"}}}, {"z2", {{"type", "integer"}}},
 				{"step", {{"type", "integer"}, {"minimum", 1}, {"maximum", 64}}} }, json::array({ "x1", "z1" })), Permission::Read,
-			GameThread([](const json& arguments) { return GetTerrain(arguments); }) });
+			GameThread([](const json& arguments) { return GetTerrain(arguments); }),
+			"{ rect: { x1: number; z1: number; x2: number; z2: number }; step: number; samples: number; min: number; min_cell: { x: number; z: number };"
+			" max: number; max_cell: { x: number; z: number }; average: number; sea_level?: number; samples_under_water?: number; grid?: (number | null)[][]; note?: string }" });
 
 		tools.push_back({ "set_camera",
 			"Moves the game camera and changes the view, without changing the city: x and z centre the view on a cell, zoom 0 (farthest) to 5 (closest), rotate -3..3 quarter turns (positive clockwise), lighting day/night/cycle, and grid, signs_and_labels, terrain_contours, ui = true to toggle those overlays. Returns the camera position. Useful before take_snapshot.",
 			Schema({ {"x", {{"type", "integer"}}}, {"z", {{"type", "integer"}}}, {"zoom", {{"type", "integer"}, {"minimum", 0}, {"maximum", 5}}},
 				{"rotate", {{"type", "integer"}, {"minimum", -3}, {"maximum", 3}}}, {"lighting", {{"type", "string"}}},
 				{"grid", {{"type", "boolean"}}}, {"signs_and_labels", {{"type", "boolean"}}}, {"terrain_contours", {{"type", "boolean"}}}, {"ui", {{"type", "boolean"}}} }), Permission::Read,
-			GameThread([](const json& arguments) { return SetCamera(arguments); }) });
+			GameThread([](const json& arguments) { return SetCamera(arguments); }),
+			"{ commands: string[]; camera?: { x: number; y: number; z: number } }" });
 
 		tools.push_back({ "take_snapshot",
 			"Takes a screenshot of the game window (as the game's TakeSnapshot command) into SC4MCP_screenshots next to the DLL and returns it as an image the assistant can look at (PNG or JPEG up to 4 MB). crop = {x, y, width, height} in window pixels (default the whole window); format png (default), jpg or bmp; return_image=false returns only the file path. set_camera first to frame the view.",
 			Schema({ {"format", {{"type", "string"}}}, {"crop", {{"type", "object"}}}, {"return_image", {{"type", "boolean"}}} }), Permission::Read,
-			[](const json& arguments, bool& isError, const Tools::Context&) { return TakeSnapshot(arguments, isError); } });
+			[](const json& arguments, bool& isError, const Tools::Context&) { return TakeSnapshot(arguments, isError); },
+			"{ file: string; bytes: number; command: " + kCommandResult + " & { rect: { x: number; y: number; width: number; height: number } };"
+			" format?: string; note?: string; _image?: { data: string; mimeType: string } }" });
 
 		tools.push_back({ "place_lot",
 			"Places a lot by the instance ID of its lot configuration exemplar (as the game's PlaceLot command): x and z are the cell of its corner, facing north/east/south/west (default south), plop_effects (default true). Checks that the lot is loaded and previews its size, name and the cells it would cover; the game charges the plop cost and may refuse the place. Asks for confirmation; dry_run=true only previews. Cannot be undone.",
 			Schema(WithConfirm({ {"lot", {{"type", "string"}, {"description", "Lot configuration exemplar instance ID, e.g. \"0x6534284a\"."}}}, {"x", {{"type", "integer"}}}, {"z", {{"type", "integer"}}},
 				{"facing", {{"type", "string"}}}, {"plop_effects", {{"type", "boolean"}}} }), json::array({ "lot", "x", "z" })), Permission::Build,
-			PlanTool(PlanLot) });
+			PlanTool(PlanLot),
+			"{ action: string; lot: string; x: number; z: number; facing: string; name?: string; size?: { x: number; z: number };"
+			" estimated_rect?: { x1: number; z1: number; x2: number; z2: number }; warning?: string;"
+			" occupied_by?: { x: number; z: number; building: string; plopped: boolean }[]; plop_effects: boolean; command: string; " + kPlanToolTail });
 
 		tools.push_back({ "place_network",
 			"Draws a network between two cells, as dragging the game's tool (PlaceNetwork): network is road, rail, highway, street, water_pipe, power_line, avenue, subway, light_rail, monorail, one_way_road, dirt_road (the RHW base) or ground_highway, or its number 0-12. At most 256 cells long. The game charges the cost and may refuse the path. Asks for confirmation; dry_run=true only previews. Cannot be undone.",
 			Schema(WithConfirm({ {"network", {{"type", "string"}}}, {"x1", {{"type", "integer"}}}, {"z1", {{"type", "integer"}}}, {"x2", {{"type", "integer"}}}, {"z2", {{"type", "integer"}}} }),
 				json::array({ "network", "x1", "z1", "x2", "z2" })), Permission::Build,
-			PlanTool(PlanNetwork) });
+			PlanTool(PlanNetwork),
+			"{ action: string; network: string; type: number; from: { x: number; z: number }; to: { x: number; z: number }; length_cells: number;"
+			" command: string; " + kPlanToolTail });
 
 		tools.push_back({ "demolish",
 			"Demolishes everything in a rectangle of up to 64 x 64 cells (lots, networks, flora), as the game's Demolish command: effect default, none or explode. Previews the lots that would go; plopped buildings (civic, utility, reward, landmark) are refused unless allow_plopped=true. Asks for confirmation; dry_run=true only previews. Cannot be undone.",
 			Schema(WithConfirm({ {"x1", {{"type", "integer"}}}, {"z1", {{"type", "integer"}}}, {"x2", {{"type", "integer"}}}, {"z2", {{"type", "integer"}}},
 				{"effect", {{"type", "string"}}}, {"allow_plopped", {{"type", "boolean"}}} }), json::array({ "x1", "z1" })), Permission::Build,
-			PlanTool(PlanDemolish) });
+			PlanTool(PlanDemolish),
+			"{ action: string; rect: { x1: number; z1: number; x2: number; z2: number }; cells: number; effect: string;"
+			" lots: { x: number; z: number; building: string; plopped: boolean }[]; lots_demolished: number; plopped_lots: number; command: string; " + kPlanToolTail });
 
 		tools.push_back({ "place_flora",
 			"Places a flora item (tree, shrub) by its exemplar ID at the centre of a cell, on the terrain, through the flora simulator (the game's PlaceFlora command is broken in 1.1.641). Asks for confirmation; dry_run=true only previews.",
 			Schema(WithConfirm({ {"flora", {{"type", "string"}}}, {"x", {{"type", "integer"}}}, {"z", {{"type", "integer"}}} }), json::array({ "flora", "x", "z" })), Permission::Build,
-			Guarded(PlanFlora, ApplyFlora, [](const json& p) { return Describe(p) + "?"; }) });
+			Guarded(PlanFlora, ApplyFlora, [](const json& p) { return Describe(p) + "?"; }),
+			"{ action: string; flora: string; x: number; z: number; world_x: number; world_z: number; " + kPreviewFlags + "; applied?: boolean }" });
 
 		tools.push_back({ "set_terrain",
 			"Changes the terrain: altitude (metres) of a cell or a rectangle of up to 64 x 64 cells (SetCellAltitude), or sea_level (SetSeaLevel). Previews the current altitude and the lots in the rectangle; lots are refused unless allow_demolition=true, because changing the terrain under them can destroy them. Asks for confirmation; dry_run=true only previews. Cannot be undone.",
 			Schema(WithConfirm({ {"x1", {{"type", "integer"}}}, {"z1", {{"type", "integer"}}}, {"x2", {{"type", "integer"}}}, {"z2", {{"type", "integer"}}},
 				{"altitude", {{"type", "number"}}}, {"sea_level", {{"type", "number"}}}, {"allow_demolition", {{"type", "boolean"}}} })), Permission::Build,
-			PlanTool(PlanTerrain) });
+			PlanTool(PlanTerrain),
+			"{ action: string; current_sea_level?: number; new_sea_level?: number; rect?: { x1: number; z1: number; x2: number; z2: number }; cells?: number;"
+			" current_altitude_corners?: { min: number; max: number }; new_altitude?: number; lots?: { x: number; z: number; building: string; plopped: boolean }[];"
+			" lots_affected?: number; warning?: string; command: string; " + kPlanToolTail });
 
 		tools.push_back({ "set_city_info",
 			"Renames the city and/or the mayor (SetCityName, SetMayorName). Asks for confirmation; dry_run=true only previews.",
 			Schema(WithConfirm({ {"city_name", {{"type", "string"}}}, {"mayor_name", {{"type", "string"}}} })), Permission::Control,
-			PlanTool(PlanCityInfo) });
+			PlanTool(PlanCityInfo),
+			"{ action: string; current_city_name?: string | null; new_city_name?: string; current_mayor_name?: string | null; new_mayor_name?: string;"
+			" commands: string[]; " + kPlanToolTail });
 
 	}
 }

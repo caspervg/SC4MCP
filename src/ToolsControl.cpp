@@ -519,12 +519,16 @@ namespace ToolsCommon
 	{
 		tools.push_back({ "get_taxes",
 			"The twelve tax rates (percent) of the city, as the budget window shows them.",
-			Schema(json::object()), Permission::Read, GameThread([](const json&) { return GetTaxes(); }) });
+			Schema(json::object()), Permission::Read, GameThread([](const json&) { return GetTaxes(); }),
+			"{ rates_percent: Record<string, number>; tax_income_ytd?: number }" });
 
 		tools.push_back({ "tax_what_if",
 			"Estimates the monthly tax income with other tax rates, without changing anything: give type and rate, or rates as an object (e.g. {\"r_low\": 8, \"industrial\": 10}); types as in set_tax. Also says which rates would be above the neutral rate (lower demand).",
 			Schema({ {"type", {{"type", "string"}}}, {"rate", {{"type", "number"}, {"minimum", 0}, {"maximum", 20}}}, {"rates", {{"type", "object"}}} }), Permission::Read,
-			GameThread([](const json& arguments) { return TaxWhatIf(arguments); }) });
+			GameThread([](const json& arguments) { return TaxWhatIf(arguments); }),
+			"{ changes: { type: string; current_rate: number; new_rate: number; assessed_value: number; monthly_income_now: number;"
+			" monthly_income_new: number; change: number; demand_effect?: string }[]; monthly_tax_income_now: number;"
+			" monthly_tax_income_new: number; monthly_change: number; neutral_tax_rate: number; note: string }" });
 
 		tools.push_back({ "set_funding",
 			"Sets the funding slider of a budget department (department ID from get_budget) to a percentage (0 up to the department maximum, usually 120). Asks for confirmation; dry_run=true only previews.",
@@ -532,7 +536,10 @@ namespace ToolsCommon
 				json::array({ "department", "percent" })), Permission::Control,
 			Guarded([](const json& a) { return PreviewDepartmentFunding(ParseId(a.at("department")), a.at("percent").get<double>()); },
 				[](const json& a) { return SetDepartmentFunding(ParseId(a.at("department")), a.at("percent").get<double>()); },
-				[](const json& p) { return "Set the funding of " + p.value("name", std::string("the department")) + " from " + Number(p["current_percent"]) + "% to " + Number(p["new_percent"]) + "%?"; }) });
+				[](const json& p) { return "Set the funding of " + p.value("name", std::string("the department")) + " from " + Number(p["current_percent"]) + "% to " + Number(p["new_percent"]) + "%?"; }),
+			"({ action: string; department: string; name: string; current_percent: number; new_percent: number; max_percent: number;"
+			" monthly_expenses: number; dry_run?: boolean; confirmation_required?: boolean; cancelled?: boolean; note?: string })"
+			" | { department: string; name: string; before_percent: number; funding_percent: number; max_percent: number; clamped: boolean }" });
 
 		tools.push_back({ "set_building_funding",
 			"Sets the local funding of one building (any cell of its lot) to a percentage, for all its budget items or for one purpose. Asks for confirmation; dry_run=true only previews.",
@@ -541,23 +548,36 @@ namespace ToolsCommon
 				json::array({ "x", "z", "percent" })), Permission::Control,
 			Guarded([](const json& a) { return PreviewBuildingFunding(a.at("x").get<int32_t>(), a.at("z").get<int32_t>(), a.at("percent").get<double>(), a.contains("purpose") ? ParseId(a["purpose"]) : 0); },
 				[](const json& a) { return SetBuildingFunding(a.at("x").get<int32_t>(), a.at("z").get<int32_t>(), a.at("percent").get<double>(), a.contains("purpose") ? ParseId(a["purpose"]) : 0); },
-				[](const json& p) { return "Set the funding of " + p.value("building", std::string("the building")) + " to " + Number(p["new_percent"]) + "%?"; }) });
+				[](const json& p) { return "Set the funding of " + p.value("building", std::string("the building")) + " to " + Number(p["new_percent"]) + "%?"; }),
+			"({ action: string; building: string; cells: { x1: number; z1: number; x2: number; z2: number } | null; new_percent: number;"
+			" items: { purpose: string; department: string; current_percent: number; cost: number }[];"
+			" dry_run?: boolean; confirmation_required?: boolean; cancelled?: boolean; note?: string })"
+			" | { building: string; cells: { x1: number; z1: number; x2: number; z2: number } | null; funding_percent: number;"
+			" changes: { purpose: string; department: string; before_percent: number; changed: boolean }[];"
+			" items_after: { purpose: string; local_funding_percent: number; cost: number }[] }" });
 
 		tools.push_back({ "set_tax",
 			"Sets a tax rate (0-20 %, 0.1 steps): type is one of r_low, r_medium, r_high, cs_low, cs_medium, cs_high, co_medium, co_high, i_agriculture, i_dirty, i_manufacturing, i_hightech, or residential, commercial, industrial, all. Asks for confirmation; dry_run=true only previews.",
 			Schema(WithConfirm({ {"type", {{"type", "string"}}}, {"rate", {{"type", "number"}, {"minimum", 0}, {"maximum", 20}}} }), json::array({ "type", "rate" })), Permission::Control,
 			Guarded(PreviewTax, SetTax,
-				[](const json& p) { return "Set " + std::to_string(p["changes"].size()) + " tax rate(s) to " + Number(p["rate"]) + "%?"; }) });
+				[](const json& p) { return "Set " + std::to_string(p["changes"].size()) + " tax rate(s) to " + Number(p["rate"]) + "%?"; }),
+			"({ action: string; rate: number; changes: { type: string; current: number; new: number }[]; neutral_tax_rate?: number;"
+			" dry_run?: boolean; confirmation_required?: boolean; cancelled?: boolean; note?: string })"
+			" | { rate: number; changes: { type: string; before: number; after: number; ok: boolean }[]; note: string }" });
 
 		tools.push_back({ "set_ordinance",
 			"Turns an ordinance on or off: ordinance is its ID or part of its name (list_ordinances lists them). Asks for confirmation; dry_run=true only previews.",
 			Schema(WithConfirm({ {"ordinance", {{"type", "string"}}}, {"on", {{"type", "boolean"}}} }), json::array({ "ordinance", "on" })), Permission::Control,
 			Guarded(PreviewOrdinance, SetOrdinance,
-				[](const json& p) { return std::string(p.value("turn_on", false) ? "Enact " : "Repeal ") + p.value("name", std::string("the ordinance")) + "?"; }) });
+				[](const json& p) { return std::string(p.value("turn_on", false) ? "Enact " : "Repeal ") + p.value("name", std::string("the ordinance")) + "?"; }),
+			"({ action: string; id: string; name: string; currently_on: boolean; turn_on: boolean; monthly_adjusted_income: number;"
+			" enactment_income: number; dry_run?: boolean; confirmation_required?: boolean; cancelled?: boolean; note?: string })"
+			" | { id: string; name: string; before: boolean; on: boolean; ok: boolean; monthly_adjusted_income: number }" });
 
 		tools.push_back({ "save_city",
 			"Saves the open city, as Ctrl+S does.",
-			Schema(json::object()), Permission::Control, GameThread([](const json&) { return SaveCity(); }) });
+			Schema(json::object()), Permission::Control, GameThread([](const json&) { return SaveCity(); }),
+			"{ requested: boolean; note: string }" });
 
 		tools.push_back({ "place_zone",
 			"Zones (or dezones, zone=none) a rectangle of cells, like the game's zone tools: zone is residential_low/medium/high, commercial_low/medium/high, agriculture, industrial_medium/high or none. Developed lots in the rectangle are refused unless allow_demolition=true, because changing their zone demolishes them; plopped buildings are never touched. At most 64 x 64 cells. Asks for confirmation; dry_run=true only previews.",
@@ -570,6 +590,11 @@ namespace ToolsCommon
 					const size_t lots = p.value("lots_demolished", static_cast<size_t>(0));
 					if (lots) text += " " + std::to_string(lots) + " developed lot(s) will be DEMOLISHED.";
 					return text;
-				}) });
+				}),
+			"({ action: string; zone: string; rect: { x1: number; z1: number; x2: number; z2: number }; cells: number;"
+			" cells_with_another_zone: number; lots_demolished: number; lots: { x: number; z: number; building: string }[];"
+			" allow_demolition: boolean; dry_run?: boolean; confirmation_required?: boolean; cancelled?: boolean; note?: string })"
+			" | { zone: string; rect: { x1: number; z1: number; x2: number; z2: number }; ok: boolean; cells_changed: number;"
+			" error_code: number; lots_in_rect: number }" });
 	}
 }

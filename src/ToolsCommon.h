@@ -38,7 +38,10 @@ namespace ToolsCommon
 		json inputSchema;
 		Permission permission;
 		Handler run;
+		std::string resultType = "any"; // TypeScript, shown by search in code mode
 	};
+
+	const std::vector<ToolDef>& AllTools();
 
 	// Tool modules.
 	void AddCoreTools(std::vector<ToolDef>& tools);
@@ -49,6 +52,8 @@ namespace ToolsCommon
 	void AddMoreTools(std::vector<ToolDef>& tools);
 	void AddCommandTools(std::vector<ToolDef>& tools);
 	void AddRegionTools(std::vector<ToolDef>& tools);
+	void AddCodeModeTools(std::vector<ToolDef>& tools);
+	bool IsCodeModeTool(const std::string& name);
 
 	// Changes made by the tools, newest last, with the calls that undo them (undo_last_change).
 	void RecordChange(const std::string& description, json undoCalls);

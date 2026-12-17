@@ -29,6 +29,7 @@ namespace
 		bool readOnly = false;
 		bool confirmChanges = true;
 		bool allowDangerous = false;
+		bool codeMode = true;
 		bool tokenGenerated = false;
 		std::string authToken;
 	};
@@ -56,6 +57,7 @@ namespace
 		settings.readOnly = GetPrivateProfileIntW(L"SC4MCP", L"ReadOnly", 0, ini.c_str()) != 0;
 		settings.confirmChanges = GetPrivateProfileIntW(L"SC4MCP", L"ConfirmChanges", 1, ini.c_str()) != 0;
 		settings.allowDangerous = GetPrivateProfileIntW(L"SC4MCP", L"AllowDangerousCommands", 0, ini.c_str()) != 0;
+		settings.codeMode = GetPrivateProfileIntW(L"SC4MCP", L"CodeMode", 1, ini.c_str()) != 0;
 		if (settings.readOnly) settings.allowControl = settings.allowCheats = settings.allowBuild = settings.allowDangerous = false;
 		char token[256]{};
 		GetPrivateProfileStringA("SC4MCP", "AuthToken", "", token, sizeof(token), (McpLog::DllFolder() / L"SC4MCP.ini").string().c_str());
@@ -82,9 +84,9 @@ public:
 	{
 		McpLog::Open();
 		settings = ReadSettings();
-		McpLog::Write("SC4MCP 1.5.0 loaded. Port=%u Enabled=%d ReadOnly=%d AllowControl=%d AllowCheats=%d AllowBuild=%d AllowDangerousCommands=%d ConfirmChanges=%d AuthToken=%s",
+		McpLog::Write("SC4MCP 1.5.0 loaded. Port=%u Enabled=%d ReadOnly=%d AllowControl=%d AllowCheats=%d AllowBuild=%d AllowDangerousCommands=%d ConfirmChanges=%d CodeMode=%d AuthToken=%s",
 			settings.port, settings.enabled, settings.readOnly, settings.allowControl, settings.allowCheats, settings.allowBuild,
-			settings.allowDangerous, settings.confirmChanges, settings.authToken.empty() ? "off" : "on");
+			settings.allowDangerous, settings.confirmChanges, settings.codeMode, settings.authToken.empty() ? "off" : "on");
 		if (settings.tokenGenerated) McpLog::Write("AuthToken=auto: a new token was generated and written to SC4MCP.ini; http://127.0.0.1:%u/setup shows the client configurations with it.", settings.port);
 		framework = pCOM->FrameWork();
 		if (framework->GetState() < cIGZFrameWork::kStatePreAppInit) framework->AddHook(this);
@@ -99,7 +101,7 @@ public:
 			McpLog::Write("Disabled in SC4MCP.ini (Enabled=0).");
 			return true;
 		}
-		Tools::Configure(settings.allowControl, settings.allowCheats, settings.allowBuild, settings.confirmChanges, settings.allowDangerous);
+		Tools::Configure(settings.allowControl, settings.allowCheats, settings.allowBuild, settings.confirmChanges, settings.allowDangerous, settings.codeMode);
 		McpServer::Configure(settings.authToken, settings.port);
 		if (!tick.Register(framework))
 		{

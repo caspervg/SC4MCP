@@ -909,51 +909,72 @@ namespace ToolsCommon
 			"Where to build the next school, hospital, fire or police station: the areas with the most residents (or residents and workers) outside the coverage of the existing buildings of that kind, with a free cell nearby. radius_m defaults to the median radius of the existing buildings.",
 			Schema({ {"service", {{"type", "string"}, {"description", "school, hospital, fire or police."}}}, {"count", {{"type", "integer"}, {"minimum", 1}, {"maximum", 10}}},
 				{"radius_m", {{"type", "number"}, {"minimum", 32}}} }, json::array({ "service" })), Permission::Read,
-			GameThread([](const json& arguments) { return SuggestLocation(arguments); }) });
+			GameThread([](const json& arguments) { return SuggestLocation(arguments); }),
+			"{ service: string; radius_m: number; existing_buildings: number; people: number; people_covered_now: number; coverage_percent_now: number; "
+			"suggestions: { center: { x: number; z: number }; people_newly_covered: number; free_cell_nearby: { x: number; z: number } | null; note?: string }[]; note: string }" });
 
 		tools.push_back({ "export_csv",
 			"Writes data to a CSV file (UTF-8, for Excel or other tools) in SC4MCP_exports next to the DLL: what = buildings, lots, budget, history or map; arguments are passed to the matching tool (e.g. {\"graph\": \"0x06\", \"months\": 24} for history, {\"map\": \"land_value\"} for map, filters for buildings and lots).",
 			Schema({ {"what", {{"type", "string"}}}, {"arguments", {{"type", "object"}}} }, json::array({ "what" })), Permission::Read,
-			[](const json& arguments, bool& isError, const Tools::Context&) { return ExportCsv(arguments, isError); } });
+			[](const json& arguments, bool& isError, const Tools::Context&) { return ExportCsv(arguments, isError); },
+			"{ file: string; rows: number; columns: number }" });
 
 		tools.push_back({ "get_region",
 			"The region: every city with position, size and, for established cities, population, commercial and industrial jobs and mayor rating, plus the region totals.",
-			Schema(json::object()), Permission::Read, GameThread([](const json&) { return GetRegion(); }) });
+			Schema(json::object()), Permission::Read, GameThread([](const json&) { return GetRegion(); }),
+			"{ region: string; cities: { name: string; position: { x: number; z: number }; size: { x: number; z: number }; established: boolean; "
+			"population?: number; commercial_jobs?: number; industrial_jobs?: number; mayor_rating?: number }[]; "
+			"totals: { population: number; commercial_jobs: number; industrial_jobs: number }; note: string }" });
 
 		tools.push_back({ "audit_buildings",
 			"Checks the civic and utility buildings of the city family by family (school, hospital, fire, police, power): capacity, monthly cost, plop cost, radius, cost per unit, and flags buildings far from their family median or with BSC-style plop costs. family limits it to one family.",
-			Schema({ {"family", {{"type", "string"}}} }), Permission::Read, GameThread([](const json& arguments) { return AuditBuildings(arguments); }) });
+			Schema({ {"family", {{"type", "string"}}} }), Permission::Read, GameThread([](const json& arguments) { return AuditBuildings(arguments); }),
+			"{ families: Record<string, { median_cost_per_unit: number; buildings: { name: string; exemplar: string; in_city: number; monthly_cost: number; "
+			"capacity?: number; radius_m?: number; plop_cost?: number; cost_per_unit?: number; plop_in_months_of_upkeep?: number; flags?: string[] }[] }>; "
+			"flagged: { family: string; name: string; exemplar: string; flags: string[] }[]; note: string }" });
 
 		tools.push_back({ "read_resource",
 			"Reads a game resource by key, as the game loaded it: exemplars and cohorts with their properties and the properties inherited from parent cohorts, LTEXT as text; for other types it says whether the resource exists.",
 			Schema({ {"type", {{"type", "string"}}}, {"group", {{"type", "string"}}}, {"instance", {{"type", "string"}}} }, json::array({ "type", "group", "instance" })), Permission::Read,
-			[](const json& arguments, bool& isError, const Tools::Context&) { return ReadResource(arguments, isError); } });
+			[](const json& arguments, bool& isError, const Tools::Context&) { return ReadResource(arguments, isError); },
+			"{ key: { type: string; group: string; instance: string }; exists: boolean; kind?: \"LTEXT\" | \"other\" | \"exemplar\" | \"cohort\"; text?: string; note?: string; "
+			"properties?: { id: string; value: any; name?: string }[]; parent_cohorts?: { type: string; group: string; instance: string }[]; "
+			"inherited_properties?: { id: string; value: any; name?: string; from_cohort: string }[] }" });
 
 		tools.push_back({ "list_plugins",
 			"The Plugins folder: number of files and bytes by extension, the plugin files of each top-level folder, and every DLL with its version, log and ini.",
 			Schema({ {"limit", {{"type", "integer"}, {"minimum", 1}, {"maximum", 5000}}} }), Permission::Read,
-			[](const json& arguments, bool&, const Tools::Context&) { return ListPlugins(arguments); } });
+			[](const json& arguments, bool&, const Tools::Context&) { return ListPlugins(arguments); },
+			"{ plugins_folder: string; files: number; by_extension: Record<string, { files: number; bytes: number }>; "
+			"dlls: { file: string; version: string; size: number; log: string; ini: string }[]; top_folders: { folder: string; plugin_files: number }[]; note: string }" });
 
 		tools.push_back({ "find_plugin_conflicts",
 			"Reads the index of every plugin file and lists the resources defined by more than one file, grouped by file pair (which file wins in the estimated load order, which one it overrides, how many resources, an example). Filters: type, group, file_contains. The index is kept for 10 minutes; refresh=true rescans.",
 			Schema({ {"type", {{"type", "string"}}}, {"group", {{"type", "string"}}}, {"file_contains", {{"type", "string"}}},
 				{"limit", {{"type", "integer"}, {"minimum", 1}, {"maximum", 1000}}}, {"refresh", {{"type", "boolean"}}} }), Permission::Read,
-			[](const json& arguments, bool&, const Tools::Context&) { return FindPluginConflicts(arguments); } });
+			[](const json& arguments, bool&, const Tools::Context&) { return FindPluginConflicts(arguments); },
+			"{ plugin_files: number; unreadable_files: number; entries: number; overridden_resources: number; file_pairs: number; returned: number; "
+			"overrides: { wins: string; overrides: string; resources: number; example: { type: string; group: string; instance: string } }[]; note: string }" });
 
 		tools.push_back({ "find_resource_file",
 			"Which plugin files define a resource (type, group, instance), in the estimated load order, and which one the game uses.",
 			Schema({ {"type", {{"type", "string"}}}, {"group", {{"type", "string"}}}, {"instance", {{"type", "string"}}}, {"refresh", {{"type", "boolean"}}} },
 				json::array({ "type", "group", "instance" })), Permission::Read,
-			[](const json& arguments, bool&, const Tools::Context&) { return FindResourceFile(arguments); } });
+			[](const json& arguments, bool&, const Tools::Context&) { return FindResourceFile(arguments); },
+			"{ key: { type: string; group: string; instance: string }; files_in_load_order: string[]; winner: string | null; note?: string }" });
 
 		tools.push_back({ "list_cheats",
 			"Every cheat code registered now, by the game and by the DLL plugins.",
-			Schema(json::object()), Permission::Read, GameThread([](const json&) { return ListCheats(); }) });
+			Schema(json::object()), Permission::Read, GameThread([](const json&) { return ListCheats(); }),
+			"{ cheats: { cheat: string; id: string }[]; count: number; note: string }" });
 
 		tools.push_back({ "run_scenario",
 			"Runs a test scenario: a list of steps, each {\"tool\": name, \"arguments\": {...}}, {\"wait_months\": n} and/or {\"check\": {\"tool\"?: name, \"arguments\"?: {...}, \"path\": \"status.funds\", \"op\": \">\", \"value\": 0}} (ops: > >= < <= == != contains exists; without a tool the check reads the result of the step). Returns PASS or FAIL with every step. One confirmation for the whole scenario when it changes the city; dry_run=true lists what it would change.",
 			Schema({ {"steps", {{"type", "array"}, {"items", {{"type", "object"}}}}}, {"stop_on_failure", {{"type", "boolean"}}},
 				{"dry_run", {{"type", "boolean"}}}, {"confirm", {{"type", "boolean"}}} }, json::array({ "steps" })), Permission::Control,
-			[](const json& arguments, bool& isError, const Tools::Context& context) { return RunScenario(arguments, isError, context); } });
+			[](const json& arguments, bool& isError, const Tools::Context& context) { return RunScenario(arguments, isError, context); },
+			"{ dry_run: true; steps: number; changes_the_city: string[] } | { cancelled: true } | { confirmation_required: true; changes_the_city: string[]; note: string } | "
+			"{ passed: number; failed: number; steps_run: number; steps_total: number; result: \"PASS\" | \"FAIL\"; steps: { step: number; action?: string; result?: string; "
+			"check?: { path: string; op: string; expected: any; actual: any; passed: boolean }; passed: boolean }[] }" });
 	}
 }

@@ -550,36 +550,53 @@ namespace ToolsCommon
 	{
 		tools.push_back({ "get_transport",
 			"Transport and commuting: the commute, transit (bus, rail, subway, monorail, ferry, airport, seaport), station use, congestion and pothole fields of the advisor data, and statistics of the congestion map.",
-			Schema(json::object()), Permission::Read, GameThread([](const json&) { return GetTransport(); }) });
+			Schema(json::object()), Permission::Read, GameThread([](const json&) { return GetTransport(); }),
+			"{ advisor_data?: Record<string, number | string>; trip_scale?: number; "
+			"congestion_map?: { cells_with_traffic: number; average: number; maximum: number; heavy_cells: number; note: string } }" });
 
 		tools.push_back({ "get_loans",
 			"Loans: every loan with its monthly payment and remaining time, total borrowed, what the city can borrow now, the loan step and the cost of a loan.",
-			Schema(json::object()), Permission::Read, GameThread([](const json&) { return GetLoans(); }) });
+			Schema(json::object()), Permission::Read, GameThread([](const json&) { return GetLoans(); }),
+			"{ loans: { amount: number; remaining_payment: number; monthly_payment: number; months_remaining: number; years_remaining: number }[]; "
+			"total_borrowed: number; monthly_payments: number; borrowing_limit: number; available_now: number; max_outstanding_loans: number; "
+			"loan_step: number; loan_months: number; example: { amount: number; monthly_payment: number; full_cost: number } | null; funds: number }" });
 
 		tools.push_back({ "take_loan",
 			"Takes a loan (the amount is rounded to the game's loan step and must be within get_loans available_now). Cannot be undone. Asks for confirmation; dry_run=true only previews.",
 			Schema({ {"amount", {{"type", "number"}, {"minimum", 1}}}, {"dry_run", {{"type", "boolean"}}}, {"confirm", {{"type", "boolean"}}} }, json::array({ "amount" })), Permission::Control,
 			Guarded(PreviewLoan, TakeLoan,
-				[](const json& p) { return "Borrow " + std::to_string(p.value("amount", 0LL)) + " for " + std::to_string(p.value("monthly_payment", 0LL)) + " a month?"; }) });
+				[](const json& p) { return "Borrow " + std::to_string(p.value("amount", 0LL)) + " for " + std::to_string(p.value("monthly_payment", 0LL)) + " a month?"; }),
+			"({ action: string; amount: number; monthly_payment: number; full_cost: number; months: number; funds_now: number; note: string; "
+			"dry_run?: boolean; confirmation_required?: boolean; cancelled?: boolean }) "
+			"| { amount: number; ok: boolean; funds_before: number; funds_after: number; monthly_payments: number }" });
 
 		tools.push_back({ "get_neighbor_deals",
 			"Neighbour deals (power, water, garbage bought or sold): city, amount, use and monthly cost of each deal, the monthly income and expense of all deals, and the adjacent cities.",
-			Schema(json::object()), Permission::Read, GameThread([](const json&) { return GetNeighborDeals(); }) });
+			Schema(json::object()), Permission::Read, GameThread([](const json&) { return GetNeighborDeals(); }),
+			"{ deals: { type: number; city: string; amount: number; last_amount: number; amount_used: number; monthly_cost: number }[]; "
+			"monthly_income: number; monthly_expense: number; adjacent_cities: string[]; note: string; advisor_data?: Record<string, number | string> }" });
 
 		tools.push_back({ "render_map",
 			"Draws a city map as a PNG image (returned as an image the assistant can look at): zones, land_value, crime, air_pollution, water_pollution, garbage, fire_protection, police_coverage, congestion or powered. Green is good, red is bad; water is blue. scale: pixels per cell (default so the image is about 512 pixels). fixed_range=false stretches the colours to the values present.",
 			Schema({ {"map", {{"type", "string"}}}, {"scale", {{"type", "integer"}, {"minimum", 1}, {"maximum", 8}}}, {"fixed_range", {{"type", "boolean"}}},
 				{"highlight", {{"type", "string"}, {"description", "Mark lots in magenta: abandoned, unpowered, no_road, an occupant group (e.g. \"0x1503\" schools) or name:<text>."}}} }, json::array({ "map" })), Permission::Read,
-			GameThread([](const json& arguments) { return RenderMap(arguments); }) });
+			GameThread([](const json& arguments) { return RenderMap(arguments); }),
+			"{ map: string; min?: number; max?: number; range?: { low: number; high: number }; highlighted_lots?: number; "
+			"width: number; height: number; scale: number; orientation: string; legend: { color: string; meaning: string }[]; "
+			"_image?: { data: string; mimeType: string } }" });
 
 		tools.push_back({ "list_changes",
 			"The changes the tools made in this session (funding, taxes, ordinances, loans), newest first, and whether each can be undone.",
 			Schema(json::object()), Permission::Read,
-			[](const json&, bool&, const Tools::Context&) { return ListChanges(); } });
+			[](const json&, bool&, const Tools::Context&) { return ListChanges(); },
+			"{ changes: { time: string; change: string; can_undo: boolean }[]; note: string }" });
 
 		tools.push_back({ "undo_last_change",
 			"Undoes the last change that can be undone (funding, taxes or ordinances) by restoring the previous values. Asks for confirmation; dry_run=true only previews.",
 			Schema({ {"dry_run", {{"type", "boolean"}}}, {"confirm", {{"type", "boolean"}}} }), Permission::Control,
-			[](const json& arguments, bool& isError, const Tools::Context& context) { return UndoLastChange(arguments, isError, context); } });
+			[](const json& arguments, bool& isError, const Tools::Context& context) { return UndoLastChange(arguments, isError, context); },
+			"({ action: string; change: string; made_at: string; calls: { tool: string; arguments?: any }[]; "
+			"dry_run?: boolean; confirmation_required?: boolean; cancelled?: boolean; note?: string }) "
+			"| { undone: string; results: any[] }" });
 	}
 }

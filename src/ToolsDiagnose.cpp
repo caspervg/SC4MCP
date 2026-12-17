@@ -698,33 +698,50 @@ namespace ToolsCommon
 	{
 		tools.push_back({ "diagnose_growth",
 			"Why the city does or does not grow: demand per type, undeveloped zones, abandoned lots by the reason the game recorded (low desirability, no power, no water, commute time, low demand), unpowered lots and lots without road access, development failures, power margin and taxes above the neutral rate, with plain findings.",
-			Schema(json::object()), Permission::Read, GameThread([](const json&) { return DiagnoseGrowth(); }) });
+			Schema(json::object()), Permission::Read, GameThread([](const json&) { return DiagnoseGrowth(); }),
+			"{ demand: Record<string, number>; zones?: Record<string, { cells: number; undeveloped: number; undeveloped_percent: number }>; abandoned_cells?: number; "
+			"lots: { by_state: Record<string, number>; growable: number; unpowered: number; growable_without_road_access: number; growable_under_half_occupied: number }; "
+			"abandoned_by_reason: Record<string, number>; abandoned_examples: Record<string, { x: number; z: number; building: string }>; "
+			"development_failures?: { total: number; cells: number; worst_cells: { x: number; z: number; failures: number }[] }; "
+			"power?: { production: number; consumption: number; unpowered_consumers: number }; "
+			"taxes_above_neutral?: { neutral_rate: number; rates: { tax: string; rate: number }[] }; findings: string[]; note: string }" });
 
 		tools.push_back({ "diagnose_cell",
 			"Why one cell does not grow or was abandoned: zone, building state and vacate reason, power, road access, development failures, the demand of the types that grow there, land value, pollution and crime, with plain reasons.",
 			Schema({ {"x", {{"type", "integer"}, {"minimum", 0}}}, {"z", {{"type", "integer"}, {"minimum", 0}}} }, json::array({ "x", "z" })), Permission::Read,
-			GameThread([](const json& arguments) { return DiagnoseCell(arguments.at("x").get<int32_t>(), arguments.at("z").get<int32_t>()); }) });
+			GameThread([](const json& arguments) { return DiagnoseCell(arguments.at("x").get<int32_t>(), arguments.at("z").get<int32_t>()); }),
+			"{ x: number; z: number; zone: string; building?: string; state?: string; occupancy_percent?: number; vacate_reason?: string; development_failures?: number; "
+			"zone_demand?: Record<string, number>; land_value?: number; land_value_type?: string; note_land_value?: string; "
+			"pollution?: { air: number; water: number; garbage: number; radioactive: boolean }; crime?: number; reasons: string[] }" });
 
 		tools.push_back({ "get_building_properties",
 			"Properties of a building as the game loaded them, after every plugin override: give x and z (a building in the city: its in-city values and its exemplar), exemplar (a building exemplar ID) or type, group and instance (any exemplar). Values of Uint32 properties are shown in hex.",
 			Schema({ {"x", {{"type", "integer"}}}, {"z", {{"type", "integer"}}}, {"exemplar", {{"type", "string"}}},
 				{"type", {{"type", "string"}}}, {"group", {{"type", "string"}}}, {"instance", {{"type", "string"}}} }), Permission::Read,
-			GameThread([](const json& arguments) { return GetBuildingProperties(arguments); }) });
+			GameThread([](const json& arguments) { return GetBuildingProperties(arguments); }),
+			"{ key: { type: string; group: string; instance: string }; properties: { id: string; value: any; name?: string }[] } "
+			"| { building?: string; cells?: { x1: number; z1: number; x2: number; z2: number } | null; in_city_properties?: { id: string; value: any; name?: string }[]; "
+			"monthly_cost_in_game?: number; exemplar: string; exemplar_file: { key: { type: string; group: string; instance: string }; properties: { id: string; value: any; name?: string }[] } | { error: string }; "
+			"property_names_from: string; note: string }" });
 
 		tools.push_back({ "snapshot_save",
 			"Saves a snapshot of the main city figures (status, budget, demand, taxes, services, utilities) under a name (default \"default\"), to compare later with snapshot_compare. Snapshots are also written to disk and survive a restart.",
 			Schema({ {"name", {{"type", "string"}}} }), Permission::Read,
-			[](const json& arguments, bool& isError, const Tools::Context&) { return SnapshotSave(arguments, isError); } });
+			[](const json& arguments, bool& isError, const Tools::Context&) { return SnapshotSave(arguments, isError); },
+			"{ saved: string; game_date: string; values: number; file: string; note: string }" });
 
 		tools.push_back({ "snapshot_compare",
 			"Compares the city now with a saved snapshot and returns only the values that changed (before, after, change, percent), largest changes first. min_percent hides small changes.",
 			Schema({ {"name", {{"type", "string"}}}, {"min_percent", {{"type", "number"}, {"minimum", 0}}}, {"limit", {{"type", "integer"}, {"minimum", 1}, {"maximum", 2000}}} }), Permission::Read,
-			[](const json& arguments, bool& isError, const Tools::Context&) { return SnapshotCompare(arguments, isError); } });
+			[](const json& arguments, bool& isError, const Tools::Context&) { return SnapshotCompare(arguments, isError); },
+			"{ snapshot: string; from_date: string; to_date: string; changed_values: number; returned: number; new_values: number; vanished_values: number; "
+			"changes: { value: string; before: number; after: number; change: number; percent: number }[]; note: string }" });
 
 		tools.push_back({ "snapshot_list",
 			"The saved snapshots with the time and game date they were taken.",
 			Schema(json::object()), Permission::Read,
-			[](const json&, bool&, const Tools::Context&) { return SnapshotList(); } });
+			[](const json&, bool&, const Tools::Context&) { return SnapshotList(); },
+			"{ snapshots: { name: string; saved_at: string; game_date: string }[]; folder: string; note: string }" });
 
 		tools.push_back({ "snapshot_delete",
 			"Deletes a saved snapshot.",
@@ -738,6 +755,7 @@ namespace ToolsCommon
 				std::error_code error;
 				std::filesystem::remove(SnapshotFile(name), error);
 				return json{ {"deleted", name} };
-			} });
+			},
+			"{ deleted: string }" });
 	}
 }

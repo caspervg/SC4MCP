@@ -38,6 +38,7 @@ namespace
 	bool buildAllowed = true;
 	bool confirmChanges = true;
 	bool dangerousAllowed = false;
+	bool codeMode = false;
 
 	bool Allowed(Permission permission)
 	{
@@ -64,6 +65,7 @@ namespace
 			AddMoreTools(all);
 			AddCommandTools(all);
 			AddRegionTools(all);
+			AddCodeModeTools(all);
 			return all;
 		}();
 		return tools;
@@ -379,12 +381,23 @@ namespace ToolsCommon
 		tools.push_back({ "get_city_status",
 			"Current city: name, size, date, pause state and speed, population, funds, monthly income/expense and the RCI demand of each type (city totals). get_demand gives the details.",
 			Schema(json::object()), Permission::Read,
-			GameThread([](const json&) { return GetCityStatus(); }) });
+			GameThread([](const json&) { return GetCityStatus(); }),
+			"{ city_loaded: boolean; name: string; size_cells: { x: number; z: number }; "
+			"date?: { year: number; month: number; day: number; text: string; day_number: number }; paused?: boolean; speed?: number; "
+			"population?: number; funds?: number; monthly_income?: number; monthly_expense?: number; monthly_balance?: number; "
+			"tax_income_ytd?: number; borrowed?: number; demand: Record<string, number> }" });
 
 		tools.push_back({ "get_budget",
 			"Budget of the open city: totals, loans, every department with its funding percentage and line items (expenses as the game holds them and as the sum of the current costs of the buildings). per_building=true adds every building with its cells and budget items.",
 			Schema({ {"per_building", {{"type", "boolean"}, {"description", "Include every building with its budget items."}}} }), Permission::Read,
-			GameThread([](const json& arguments) { return GetBudget(arguments.value("per_building", false)); }) });
+			GameThread([](const json& arguments) { return GetBudget(arguments.value("per_building", false)); }),
+			"{ funds: number; monthly_income: number; monthly_expense: number; tax_income_ytd: number; income_ytd: number; expenses_ytd: number; "
+			"estimated_income: number; estimated_expenses: number; loan_payments_monthly: number; borrowed: number; borrowing_limit: number; population?: number; "
+			"departments: { id: string; name?: string; funding_percent?: number; max_funding_percent?: number; total_expenses?: number; total_income?: number; "
+			"ideal_monthly_funding?: number; lines: { line: string; buildings: number; sum_of_building_costs: number; full_expenses?: number; "
+			"current_expenses?: number; income?: number }[] }[]; "
+			"buildings?: { name: string; exemplar: string; cells: { x1: number; z1: number; x2: number; z2: number } | null; monthly_cost: number; "
+			"items: { department: string; line: string; purpose: string; cost: number; local_funding: number }[] }[] }" });
 
 		tools.push_back({ "list_buildings",
 			"Buildings in the city with exemplar ID, city cells and monthly cost. Filter by name substring and/or occupant group (e.g. 0x1503 schools, 0x1507 health, 0x1400 power). Paged: limit and offset; next_offset is returned when more results remain.",
@@ -397,7 +410,9 @@ namespace ToolsCommon
 				const size_t limit = static_cast<size_t>(std::clamp(arguments.value("limit", 200), 1, 2000));
 				const size_t offset = static_cast<size_t>(std::max(0, arguments.value("offset", 0)));
 				return ListBuildings(filter, group, limit, offset);
-			}) });
+			}),
+			"{ total: number; offset: number; returned: number; next_offset?: number; "
+			"buildings: { name: string; exemplar: string; cells: { x1: number; z1: number; x2: number; z2: number } | null; monthly_cost?: number }[] }" });
 
 		tools.push_back({ "read_log",
 			"Last lines of a log file next to the DLL: SC4SIM.log (default), SC4MCP.log or another *.log in the Plugins folder.",
@@ -414,7 +429,8 @@ namespace ToolsCommon
 				json out = ReadLogTail(file, lines);
 				if (out.contains("error")) isError = true;
 				return out;
-			} });
+			},
+			"{ file: string; total_lines: number; lines: string[] }" });
 
 		tools.push_back({ "set_speed",
 			"Pause (0) or run the simulation at speed 1 (turtle) to 4 (cheetah). Returns the state after the game has applied it.",
@@ -422,7 +438,9 @@ namespace ToolsCommon
 			[](const json& arguments, bool& isError, const Tools::Context&) -> json
 			{
 				return SetSpeed(std::clamp(arguments.at("speed").get<int>(), 0, 4), isError);
-			} });
+			},
+			"{ paused?: boolean; speed?: number; date?: { year: number; month: number; day: number; text: string; day_number: number }; "
+			"requested_speed: number; applied: boolean; note?: string }" });
 
 		tools.push_back({ "wait_months",
 			"Runs the simulation for the given number of game months (at speed 1-4), then pauses and returns the city status. Waits at most timeout_seconds (default 50) of real time. Sends progress notifications when the client asks for them.",
@@ -435,7 +453,12 @@ namespace ToolsCommon
 				const int speed = std::clamp(arguments.value("speed", 4), 1, 4);
 				const int timeout = std::clamp(arguments.value("timeout_seconds", 50), 5, 600);
 				return WaitMonths(months, speed, timeout, isError, progress);
-			} });
+			},
+			"{ start_date: { year: number; month: number; day: number; text: string; day_number: number }; months_requested: number; "
+			"months_passed: number; reached: boolean; status: { city_loaded: boolean; name: string; size_cells: { x: number; z: number }; "
+			"date?: { year: number; month: number; day: number; text: string; day_number: number }; paused?: boolean; speed?: number; "
+			"population?: number; funds?: number; monthly_income?: number; monthly_expense?: number; monthly_balance?: number; "
+			"tax_income_ytd?: number; borrowed?: number; demand: Record<string, number> } }" });
 
 		tools.push_back({ "run_cheat",
 			"Runs a cheat code as if typed in the Ctrl+X box, including the cheats of DLL plugins (e.g. FundingReset, ScanPumps, IMZoneConvert, RemovePhantomBudgetItems Health). Asks for confirmation; dry_run=true only checks the cheat.",
@@ -452,14 +475,17 @@ namespace ToolsCommon
 					return json{ {"action", "run_cheat"}, {"cheat", text}, {"id", Hex(id)} };
 				},
 				[](const json& arguments) { return RunCheat(arguments.at("cheat").get<std::string>()); },
-				[](const json& plan) { return "Run the cheat \"" + plan.value("cheat", std::string()) + "\"?"; }) });
+				[](const json& plan) { return "Run the cheat \"" + plan.value("cheat", std::string()) + "\"?"; }),
+			"({ action: string; cheat: string; id: string; dry_run?: boolean; confirmation_required?: boolean; cancelled?: boolean; note?: string }) "
+			"| { cheat: string; id: string; sent: boolean }" });
 	}
 }
 
 // ===================================================================================================== Tools API
 
-void Tools::Configure(bool allowControl, bool allowCheats, bool allowBuild, bool confirm, bool allowDangerous)
+void Tools::Configure(bool allowControl, bool allowCheats, bool allowBuild, bool confirm, bool allowDangerous, bool code)
 {
+	codeMode = code;
 	dangerousAllowed = allowDangerous;
 	controlAllowed = allowControl;
 	cheatsAllowed = allowCheats;
@@ -467,9 +493,13 @@ void Tools::Configure(bool allowControl, bool allowCheats, bool allowBuild, bool
 	confirmChanges = confirm;
 }
 
+bool Tools::CodeModeEnabled() { return codeMode; }
+
 namespace ToolsCommon
 {
 	bool ConfirmChangesEnabled() { return confirmChanges; }
+
+	const std::vector<ToolDef>& AllTools() { return Registry(); }
 
 	bool PermissionAllowed(Permission permission) { return Allowed(permission); }
 
@@ -517,11 +547,11 @@ json Tools::List()
 	json list = json::array();
 	for (const ToolDef& tool : Registry())
 	{
-		if (!Allowed(tool.permission)) continue;
+		if (!Allowed(tool.permission) || IsCodeModeTool(tool.name) != codeMode) continue;
 		json entry{ {"name", tool.name}, {"description", tool.description}, {"inputSchema", tool.inputSchema},
 			{"outputSchema", json{ {"type", "object"}, {"description", "The result as a JSON object; on failure it has an \"error\" string."} }} };
 		const bool readOnly = tool.permission == Permission::Read;
-		entry["annotations"] = json{ {"readOnlyHint", readOnly}, {"destructiveHint", tool.permission == Permission::Build || tool.permission == Permission::Cheats || tool.name == "run_game_command"},
+		entry["annotations"] = json{ {"readOnlyHint", readOnly}, {"destructiveHint", tool.permission == Permission::Build || tool.permission == Permission::Cheats || tool.name == "run_game_command" || tool.name == "execute_write"},
 			{"idempotentHint", readOnly}, {"openWorldHint", false} };
 		list.push_back(entry);
 	}

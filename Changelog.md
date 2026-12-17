@@ -3,6 +3,13 @@
 All notable changes to SC4MCP are listed here, newest first. Versions follow
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- Code mode, on by default (`CodeMode=1`): the client gets `search`, `execute` and `execute_write` instead of the 68
+  tools. Scripts in JavaScript (QuickJS-ng) call the tools as `sc4.<tool>(args)` and return only what they select.
+  `search` gives the TypeScript argument and result types of each tool. `execute_write` asks once per script for
+  the changes. Scripts are saved in `SC4MCP_scripts`. `CodeMode=0` gives the tools as before.
+
 ## 1.5.0
 
 - Game commands: SC4MCP runs the game's own command system (the commands of Lua test scripts and of the

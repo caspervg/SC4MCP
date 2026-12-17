@@ -22,6 +22,7 @@ formulas. SC4MCP does not depend on SC4SIM and works with any plugin set.
 ## Contents
 
 - [Features](#features)
+- [Code mode](#code-mode)
 - [Tools](#tools)
 - [Requirements](#requirements)
 - [Installation](#installation)
@@ -67,6 +68,34 @@ formulas. SC4MCP does not depend on SC4SIM and works with any plugin set.
 
 Building (lots, networks, demolition, terrain) goes through the game's own commands and is off with `AllowBuild=0`;
 every such change asks for a confirmation first.
+
+## Code mode
+
+By default (`CodeMode=1` in `SC4MCP.ini`), a client gets only three tools instead of the 68 tools below:
+
+- `search` finds tools by name or by words, and returns their TypeScript signatures: the argument and result types.
+  An empty query lists all tool names.
+- `execute` runs a JavaScript script ([QuickJS-ng](https://github.com/quickjs-ng/quickjs)) that calls the tools as
+  functions, for example `sc4.list_lots({state: "abandoned"})`, and returns only the data that it selects.
+- `execute_write` does the same, but the script can also call the tools that change the city. With
+  `ConfirmChanges=1`, the first change asks the user, who can also allow the other changes of that script.
+
+```js
+const lots = sc4.list_lots({limit: 2000});
+const abandoned = lots.lots.filter(l => l.state === "abandoned");
+return {total: lots.total, abandoned: abandoned.length};
+```
+
+A script is the body of an async function: end it with `return <value>`. Tool calls are synchronous and run on the
+game thread; the script itself runs on its own thread, so the game keeps running. The result has the returned value
+and the `console.log` output; a failed script returns the error and its line number. `render_map` images in the
+returned value come back as images.
+
+Limits for each script: 30 s of script time (time in tool calls, such as `wait_months`, does not count), 10 minutes in
+all, 64 MB of memory and 64 KB of returned JSON. Each script, its tool calls and its result are saved in
+`SC4MCP_scripts` next to the DLL (the last 100).
+
+Set `CodeMode=0` to get one MCP tool for each tool, for example in clients that have their own code mode.
 
 ## Tools
 
@@ -485,6 +514,7 @@ timeout on progress then never cut the call. Other clients may stop waiting earl
 | `AllowDangerousCommands` | `0` | `1` lets `run_game_command` run the dangerous game commands (quit, scripts, browser, files at any path, window commands). `CreateException` is never run. |
 | `ReadOnly` | `0` | `1` turns off `AllowControl`, `AllowCheats`, `AllowBuild` and `AllowDangerousCommands` at once. |
 | `ConfirmChanges` | `1` | Tools that change the city ask for a confirmation (see [Tools](#tools)); `0` applies at once. |
+| `CodeMode` | `1` | The client gets `search`, `execute` and `execute_write`, and scripts call the other tools (see [Code mode](#code-mode)). `0` offers each tool as an MCP tool. |
 | `AuthToken` | (empty) | When set, every request to `/mcp` needs `Authorization: Bearer <AuthToken>`. `auto` generates a random token at the next start and writes it to the file. |
 
 **Client configurations.** With the game running, open `http://127.0.0.1:8765/setup` in a browser: the page lists
@@ -583,17 +613,17 @@ for **x86 (Win32)**.
 
 **Get the source**
 
-The [gzcom-dll](https://github.com/SC4SDK/gzcom-dll) SDK is a git submodule in `vendor/gzcom-dll`, so clone with
-submodules:
+The [gzcom-dll](https://github.com/SC4SDK/gzcom-dll) SDK and [QuickJS-ng](https://github.com/quickjs-ng/quickjs) are
+git submodules in `vendor/gzcom-dll` and `vendor/quickjs-ng`, so clone with submodules:
 
 ```sh
 git clone --recursive -b staging https://github.com/UlisseWolf/SC4MCP.git
 ```
 
-In a copy cloned without `--recursive`, or to move the SDK to its latest commit, run:
+In a copy cloned without `--recursive`, run `git submodule update --init`. To move the SDK to its latest commit, run:
 
 ```sh
-git submodule update --init --remote
+git submodule update --remote vendor/gzcom-dll
 ```
 
 A ZIP downloaded from GitHub does not contain the submodule: clone the repository instead.
@@ -689,6 +719,9 @@ Every version and its changes are listed in [Changelog.md](Changelog.md).
 - [dbpf-mcp](https://github.com/caspervg/dbpf-mcp) by caspervg: the reference for reading DBPF files, used for
   `find_plugin_conflicts` and `find_resource_file`.
 - [nlohmann/json](https://github.com/nlohmann/json) by Niels Lohmann: JSON for the MCP protocol.
+- [QuickJS-ng](https://github.com/quickjs-ng/quickjs) (MIT license): the JavaScript engine of code mode. Code mode
+  follows the code mode of dbpf-mcp, after Cloudflare's
+  [Code Mode](https://blog.cloudflare.com/code-mode/).
 - [sc4-seamless-region](https://github.com/caspervg/sc4-seamless-region) by caspervg: the GitHub workflows, and
   [sc4-dll-actions](https://github.com/memo33/sc4-dll-actions) by memo33: the attested release build.
 

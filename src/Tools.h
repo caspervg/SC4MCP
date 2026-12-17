@@ -21,6 +21,8 @@ namespace Tools
 	{
 		Progress progress;
 		Confirm confirm;
+		// Also offers "apply the rest of this script": returns 2 when the user accepts that.
+		Confirm confirmScript;
 	};
 
 	// Tool definitions for tools/list.
@@ -42,5 +44,7 @@ namespace Tools
 	// Settings read from SC4MCP.ini at startup. confirmChanges: tools that change the city ask for a confirmation
 	// (elicitation, or confirm=true) before applying. allowDangerous: run_game_command may run the dangerous game
 	// commands (QuitGame, ExecuteScript, TakeSnapshot to any path...).
-	void Configure(bool allowControl, bool allowCheats, bool allowBuild, bool confirmChanges, bool allowDangerous = false);
+	void Configure(bool allowControl, bool allowCheats, bool allowBuild, bool confirmChanges, bool allowDangerous = false, bool codeMode = false);
+
+	bool CodeModeEnabled();
 }

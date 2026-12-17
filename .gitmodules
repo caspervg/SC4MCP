@@ -2,3 +2,6 @@
 	path = vendor/gzcom-dll
 	url = https://github.com/SC4SDK/gzcom-dll
 	branch = master
+[submodule "vendor/quickjs-ng"]
+	path = vendor/quickjs-ng
+	url = https://github.com/quickjs-ng/quickjs

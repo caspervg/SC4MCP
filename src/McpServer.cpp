@@ -58,18 +58,25 @@ namespace
 		return true;
 	}
 
-	// Sends elicitation/create on the stream and waits (at most 3 minutes) for the user's answer.
-	int AskUser(HttpServer::Stream& stream, const std::string& message)
+	// Sends elicitation/create on the stream and waits (at most 3 minutes) for the user's answer. offerRest: also asks
+	// whether to apply the other changes of the running script, and returns 2 when the user wants that.
+	int AskUser(HttpServer::Stream& stream, const std::string& message, bool offerRest = false)
 	{
 		const std::string id = "sc4mcp-confirm-" + std::to_string(++elicitationCounter);
 		{
 			std::lock_guard<std::mutex> lock(pendingMutex);
 			pendingAnswers[id] = {};
 		}
+		json properties{ {"confirm", {{"type", "boolean"}, {"title", "Apply this change"},
+			{"description", "Leave on to apply the change in the city."}, {"default", true}}} };
+		if (offerRest)
+		{
+			properties["apply_rest"] = { {"type", "boolean"}, {"title", "Apply the other changes of this script"},
+				{"description", "Turn on to apply the next changes of this script without asking again."}, {"default", false} };
+		}
 		const json request{ {"jsonrpc", "2.0"}, {"id", id}, {"method", "elicitation/create"}, {"params", {
 			{"message", message},
-			{"requestedSchema", {{"type", "object"}, {"properties", {{"confirm", {{"type", "boolean"}, {"title", "Apply this change"},
-				{"description", "Leave on to apply the change in the city."}, {"default", true}}}}}, {"required", json::array()}}} }} };
+			{"requestedSchema", {{"type", "object"}, {"properties", properties}, {"required", json::array()}}} }} };
 		stream.Event(request.dump());
 		McpLog::Write("Asking the user to confirm: %s", message.c_str());
 		std::unique_lock<std::mutex> lock(pendingMutex);
@@ -82,7 +89,8 @@ namespace
 		const bool accepted = result.value("action", std::string()) == "accept"
 			&& !(result.contains("content") && result["content"].is_object() && result["content"].value("confirm", true) == false);
 		McpLog::Write("The user %s the change.", accepted ? "accepted" : "declined");
-		return accepted ? 1 : 0;
+		const bool rest = accepted && offerRest && result.contains("content") && result["content"].is_object() && result["content"].value("apply_rest", false);
+		return rest ? 2 : accepted ? 1 : 0;
 	}
 	const char* const kProtocols[] = { "2025-06-18", "2025-03-26", "2024-11-05" };
 
@@ -98,6 +106,14 @@ namespace
 		"screenshots. Regions: list_regions, load_region, list_region_cities, load_city (any tile, by name or position) and "
 		"exit_to_region; they and get_game_info also work in the region view. "
 		"The game must be running with a city open; while a dialog is open the tools time out.";
+
+	constexpr const char* kCodeModeInstructions =
+		"SC4MCP reads and controls the SimCity 4 city that is open in the game. It has three tools: search finds the other "
+		"tools and gives their TypeScript signatures; execute runs a JavaScript script that calls them as sc4.<tool>(args) and "
+		"returns only what the script selects; execute_write can also call the tools that change the city. Tool names in "
+		"prompts are these script functions. Start with sc4.get_city_status(). Money values are in simoleons. Cells are (x, z) "
+		"city cells. Change the city (funding, taxes, ordinances, zoning, saving, building, terrain, game commands) only when "
+		"the user asks. The game must be running with a city open; while a dialog is open the tools time out.";
 
 	json Error(const json& id, int code, const std::string& message)
 	{
@@ -145,7 +161,7 @@ namespace
 			return Result(id, json{ {"protocolVersion", version},
 				{"capabilities", {{"tools", {{"listChanged", false}}}, {"resources", {{"listChanged", false}, {"subscribe", true}}}, {"prompts", {{"listChanged", false}}}, {"logging", json::object()}}},
 				{"serverInfo", {{"name", kServerName}, {"version", kServerVersion}}},
-				{"instructions", kInstructions} });
+				{"instructions", Tools::CodeModeEnabled() ? kCodeModeInstructions : kInstructions} });
 		}
 		if (method == "ping") return Result(id, json::object());
 		if (method == "tools/list") return Result(id, json{ {"tools", Tools::List()} });
@@ -167,18 +183,36 @@ namespace
 				};
 			}
 			Tools::Confirm confirm;
-			if (stream && clientElicitation) confirm = [stream](const std::string& text) { return AskUser(*stream, text); };
-			json output = Tools::Call(name, arguments, isError, Tools::Context{ progress, confirm });
+			Tools::Confirm confirmScript;
+			if (stream && clientElicitation)
+			{
+				confirm = [stream](const std::string& text) { return AskUser(*stream, text); };
+				confirmScript = [stream](const std::string& text) { return AskUser(*stream, text, true); };
+			}
+			json output = Tools::Call(name, arguments, isError, Tools::Context{ progress, confirm, confirmScript });
 			McpLog::Write("tools/call %s%s", name.c_str(), isError ? " (error)" : "");
 			json content = json::array();
+			auto image = [&content](const json& picture)
+			{
+				content.push_back(json{ {"type", "image"}, {"data", picture.value("data", std::string())},
+					{"mimeType", picture.value("mimeType", std::string("image/png"))} });
+			};
 			if (output.is_object() && output.contains("_image") && output["_image"].is_object())
 			{
 				// A tool that draws: the image goes first, as an MCP image block.
-				content.push_back(json{ {"type", "image"}, {"data", output["_image"].value("data", std::string())},
-					{"mimeType", output["_image"].value("mimeType", std::string("image/png"))} });
+				image(output["_image"]);
 				output.erase("_image");
 			}
-			content.push_back(json{ {"type", "text"}, {"text", output.dump(2)} });
+			json images = json::array();
+			if (output.is_object() && output.contains("_images"))
+			{
+				images = output["_images"];
+				output.erase("_images");
+			}
+			// search returns plain text (TypeScript signatures).
+			const bool plainText = output.is_object() && output.contains("_text") && output["_text"].is_string();
+			content.push_back(json{ {"type", "text"}, {"text", plainText ? output["_text"].get<std::string>() : output.dump(2)} });
+			for (const json& picture : images) image(picture);
 			json result{ {"content", content}, {"isError", isError} };
 			if (output.is_object()) result["structuredContent"] = output;
 			return Result(id, result);

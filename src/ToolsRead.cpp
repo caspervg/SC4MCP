@@ -825,39 +825,84 @@ namespace ToolsCommon
 	{
 		tools.push_back({ "get_demand",
 			"RCI demand of every type (city totals): demand, supply, active demand and its range, new demand and supply, economy and tax modifiers; the neutral tax rate; and the cap and demand fields of the advisor data.",
-			Schema(json::object()), Permission::Read, GameThread([](const json&) { return GetDemand(); }) });
+			Schema(json::object()), Permission::Read, GameThread([](const json&) { return GetDemand(); }),
+			"{ types: Record<string, { id: string; demand: number; supply: number; active_demand: number; active_demand_min: number; active_demand_max: number;"
+			" new_demand: number; new_supply: number; economy_modifier: number; tax_modifier: number; cap_percent?: number }>;"
+			" neutral_tax_rate: number; advisor_data?: Record<string, number | string>; note: string }" });
 
 		tools.push_back({ "get_game_data",
 			"Raw advisor data of the city (the Lua table `game` the advisors and UI read: coverage, grades, capacities, tax rates, counts...). Filter with contains (a word or a list of words).",
 			Schema({ {"contains", {{"description", "Word or list of words the field name must contain, e.g. \"tax\" or [\"water\",\"pump\"]."}}},
 				{"limit", {{"type", "integer"}, {"minimum", 1}, {"maximum", 5000}}} }), Permission::Read,
-			GameThread([](const json& arguments) { return GetGameData(arguments); }) });
+			GameThread([](const json& arguments) { return GetGameData(arguments); }),
+			"{ total_fields: number; matching: number; returned: number; fields: Record<string, number | string> }" });
 
 		tools.push_back({ "list_graphs",
 			"Graphs of the Graphs window (Maxis, SC4SIM and other plugins): instance, title and the history type and label of every line. Use them with get_history.",
-			Schema(json::object()), Permission::Read, GameThread([](const json&) { return ListGraphs(); }) });
+			Schema(json::object()), Permission::Read, GameThread([](const json&) { return ListGraphs(); }),
+			"{ graphs: { graph: string; name: string; title: string; series: { history_type: string; label: string }[] }[] }" });
 
 		tools.push_back({ "get_history",
 			"Monthly history of the city, as plotted by the Graphs window: give graph (an instance from list_graphs) or history_types (a list of IDs), and months (default 12, up to 600).",
 			Schema({ {"graph", {{"description", "Graph instance, e.g. \"0x06\" (Power)."}}},
 				{"history_types", {{"type", "array"}, {"items", {{"type", "string"}}}, {"description", "History type IDs, e.g. [\"0x4A11D354\"]."}}},
 				{"months", {{"type", "integer"}, {"minimum", 1}, {"maximum", 600}}} }), Permission::Read,
-			GameThread([](const json& arguments) { return GetHistory(arguments); }) });
+			GameThread([](const json& arguments) { return GetHistory(arguments); }),
+			"{ months: string[] /* YYYY-MM */; graph?: { graph: string; name: string; title: string };"
+			" series: { history_type: string; label: string; values: (number | null)[] }[]; note: string }" });
 
 		tools.push_back({ "get_utilities",
 			"Power (production, consumption, demand, imports, plant counts and, with per_plant, every plant's output, load, efficiency and cost), garbage (produced, landfilled, recycled, incinerated, capacity) and the water fields of the advisor data.",
 			Schema({ {"per_plant", {{"type", "boolean"}}} }), Permission::Read,
-			GameThread([](const json& arguments) { return GetUtilities(arguments.value("per_plant", true)); }) });
+			GameThread([](const json& arguments) { return GetUtilities(arguments.value("per_plant", true)); }),
+			"{ power?: { monthly_production: number; monthly_consumption: number; monthly_demand: number; monthly_requirement: number;"
+			" monthly_import: number; monthly_export: number; powered_consumers: number; unpowered_consumers: number; plants: number;"
+			" overworked_plants: number; aged_plants: number; distressed_plants: number; power_poles: number; usage_percent?: number;"
+			" plant_list?: { name: string; exemplar: string; cells: { x1: number; z1: number; x2: number; z2: number } | null;"
+			" produced: number; used: number; max_output: number; efficiency_percent: number; condition_percent: number;"
+			" load_percent?: number; monthly_generation_cost?: number }[] };"
+			" garbage?: { produced_last_month: number; landfilled_last_month: number; recycled_last_month: number; incinerated_last_month: number;"
+			" converted_to_energy_last_month: number; imported_last_month: number; exported_last_month: number; uncollected_total: number;"
+			" uncollected: boolean; capacity: number; landfill_tile_capacity: number; monthly_incinerator_capacity: number;"
+			" monthly_waste_to_energy_capacity: number; incinerators: number; waste_to_energy_plants: number; recycling_centers: number };"
+			" water_treatment_plants?: number; water_advisor_data?: Record<string, number | string>; power_advisor_data?: Record<string, number | string> }" });
 
 		tools.push_back({ "get_services",
 			"Education (coverage, EQ, grades), health (coverage, patients against capacity, life expectancy), police (stations, coverage, arrests), jails (capacity, inmates), crime and fire coverage. per_building=true lists schools and hospitals with capacity and radius, police and fire stations and jails.",
 			Schema({ {"per_building", {{"type", "boolean"}}} }), Permission::Read,
-			GameThread([](const json& arguments) { return GetServices(arguments.value("per_building", false)); }) });
+			GameThread([](const json& arguments) { return GetServices(arguments.value("per_building", false)); }),
+			"{ education?: { coverage_percent?: number; average_eq?: number; school_grade_percent?: number; library_grade_percent?: number;"
+			" museum_grade_percent?: number; best_neighbourhood_eq?: number; worst_neighbourhood_eq?: number; advisor_data: Record<string, number | string> };"
+			" health?: { coverage_percent?: number; average_health?: number; health_grade_percent?: number; treated_patients?: number; capacity?: number;"
+			" hospitals?: number; clinics?: number; life_expectancy?: number; best_neighbourhood_life_expectancy?: number;"
+			" worst_neighbourhood_life_expectancy?: number; occupancy_percent?: number; advisor_data: Record<string, number | string> };"
+			" note?: string;"
+			" police?: { stations: number; coverage_percent: number; average_coverage: number; criminals: number; arrests: number; dispatches: number; on_strike: boolean };"
+			" jails?: { jails: number; capacity: number; inmates: number; jailed_percent: number; monthly_upkeep: number };"
+			" crime?: { average: number; monthly_crimes: number };"
+			" fire?: { stations: number; coverage_percent: number; average_coverage: number; dispatches: number; on_strike: boolean };"
+			" buildings?: {"
+			" schools: { name: string; exemplar: string; cells: { x1: number; z1: number; x2: number; z2: number } | null; monthly_cost?: number; student_capacity: number; radius?: number }[];"
+			" hospitals: { name: string; exemplar: string; cells: { x1: number; z1: number; x2: number; z2: number } | null; monthly_cost?: number; patient_capacity: number; radius?: number }[];"
+			" police_stations: { name: string; exemplar: string; cells: { x1: number; z1: number; x2: number; z2: number } | null; monthly_cost?: number;"
+			" efficiency: number; dispatch_radius: number; arrests: number; crimes: number }[];"
+			" jails: { name: string; exemplar: string; cells: { x1: number; z1: number; x2: number; z2: number } | null; monthly_cost?: number; capacity: number; monthly_upkeep: number }[];"
+			" fire_stations: { name: string; exemplar: string; cells: { x1: number; z1: number; x2: number; z2: number } | null; monthly_cost?: number; dispatch_radius: number }[] };"
+			" buildings_note?: string }" });
 
 		tools.push_back({ "query_cell",
 			"Everything about one city cell: zone, lot and building (state, occupancy, population and capacity, power, road access, cost), land value, pollution, crime, police and fire coverage, power and congestion.",
 			Schema({ {"x", {{"type", "integer"}, {"minimum", 0}}}, {"z", {{"type", "integer"}, {"minimum", 0}}} }, json::array({ "x", "z" })), Permission::Read,
-			GameThread([](const json& arguments) { return QueryCell(arguments.at("x").get<int32_t>(), arguments.at("z").get<int32_t>()); }) });
+			GameThread([](const json& arguments) { return QueryCell(arguments.at("x").get<int32_t>(), arguments.at("z").get<int32_t>()); }),
+			"{ x: number; z: number; zone?: string; development_failures?: number;"
+			" lot: { cells?: { x1: number; z1: number; x2: number; z2: number }; zone: string; state: string; occupancy_percent: number;"
+			" wealth: number; land_value: number; condition: number; needs_power: boolean; has_power: boolean; road_access: boolean;"
+			" job_access: boolean; historical: boolean; population?: Record<string, { population: number; capacity: number }>;"
+			" building?: string; exemplar?: string; monthly_cost?: number } | null;"
+			" land_value?: number; land_value_type?: string;"
+			" pollution?: { air?: number; water?: number; garbage?: number; radioactive: boolean; active_landfill: boolean };"
+			" crime?: number | null; police_coverage?: number | null; fire_protection?: number | null; powered?: boolean;"
+			" power_consumption?: number; congestion?: number | null }" });
 
 		tools.push_back({ "get_map_stats",
 			"Statistics of a city map: min, max, average, histogram and the worst cells. Maps: zones, land_value, crime, air_pollution, water_pollution, garbage, fire_protection, police_coverage, congestion, powered. developed_only=true counts only cells with a lot.",
@@ -865,21 +910,37 @@ namespace ToolsCommon
 			GameThread([](const json& arguments)
 			{
 				return GetMapStats(Lower(arguments.at("map").get<std::string>()), std::clamp(arguments.value("top", 10), 0, 50), arguments.value("developed_only", false));
-			}) });
+			}),
+			"{ map: string; zones: Record<string, { cells: number; undeveloped: number }>; undeveloped_cells: number; abandoned_cells: number }"
+			" | { map: string; cells: number; developed_only?: boolean; min?: number; max?: number; average?: number;"
+			" histogram?: { from: number; to: number; cells: number }[]; worst_cells?: { x: number; z: number; value: number }[];"
+			" worst_means?: \"highest\" | \"lowest\" }" });
 
 		tools.push_back({ "list_lots",
 			"Lots with a building: cells, zone, state, occupancy, population and capacity by type, wealth, land value, power and road access. Filters: zone (e.g. residential_high), state (occupied, vacant, constructing... or abandoned), powered (true/false), limit.",
 			Schema({ {"zone", {{"type", "string"}}}, {"state", {{"type", "string"}}}, {"powered", {{"type", "boolean"}}},
 				{"limit", {{"type", "integer"}, {"minimum", 1}, {"maximum", 2000}}}, {"offset", {{"type", "integer"}, {"minimum", 0}}} }), Permission::Read,
-			GameThread([](const json& arguments) { return ListLots(arguments); }) });
+			GameThread([](const json& arguments) { return ListLots(arguments); }),
+			"{ total: number; offset: number; returned: number;"
+			" lots: { cells?: { x1: number; z1: number; x2: number; z2: number }; zone: string; state: string; occupancy_percent: number;"
+			" wealth: number; land_value: number; condition: number; needs_power: boolean; has_power: boolean; road_access: boolean;"
+			" job_access: boolean; historical: boolean; population?: Record<string, { population: number; capacity: number }>;"
+			" building?: string; exemplar?: string; monthly_cost?: number }[];"
+			" note: string; next_offset?: number }" });
 
 		tools.push_back({ "list_ordinances",
 			"Every ordinance with its ID, name, description, availability, on/off state and monthly income or cost.",
-			Schema(json::object()), Permission::Read, GameThread([](const json&) { return ListOrdinances(); }) });
+			Schema(json::object()), Permission::Read, GameThread([](const json&) { return ListOrdinances(); }),
+			"{ ordinances: { id: string; name: string; description: string; available: boolean; on: boolean; enabled: boolean;"
+			" income_ordinance: boolean; current_monthly_income: number; monthly_adjusted_income: number; enactment_income: number;"
+			" year_first_available: number; advisor: number }[]; monthly_expense: number; monthly_income: number }" });
 
 		tools.push_back({ "get_advisors",
 			"The advisors with their current messages (title, text, priority, mood), and the message shown in the popup.",
 			Schema({ {"max_messages", {{"type", "integer"}, {"minimum", 1}, {"maximum", 50}}} }), Permission::Read,
-			GameThread([](const json& arguments) { return GetAdvisors(std::clamp(arguments.value("max_messages", 10), 1, 50)); }) });
+			GameThread([](const json& arguments) { return GetAdvisors(std::clamp(arguments.value("max_messages", 10), 1, 50)); }),
+			"{ advisors: { id: string; name?: string; personal_name?: string;"
+			" messages: { guid: string; priority: number; mood: number; title: string; message: string }[] }[];"
+			" popup_priority_threshold: number; current_popup?: { guid: string; priority: number; mood: number; title: string; message: string } }" });
 	}
 }

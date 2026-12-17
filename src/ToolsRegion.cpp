@@ -404,16 +404,26 @@ namespace ToolsCommon
 	{
 		tools.push_back({ "list_regions",
 			"The regions in the game's Regions folder: name (from region.ini, the name the game uses), folder, number of city files, and which one is loaded now. Works in the region and city views.",
-			Schema(json::object()), Permission::Read, GameThread([](const json&) { return ListRegions(); }) });
+			Schema(json::object()), Permission::Read, GameThread([](const json&) { return ListRegions(); }),
+			"{ regions_folder: string; count: number; view: \"region\" | \"city\" | \"none\"; current_region?: string; note: string; "
+			"regions: { name: string; folder: string; city_files: number; has_config_bmp: boolean; terrain_type?: number; current: boolean; warning?: string }[] }" });
 
 		tools.push_back({ "list_region_cities",
 			"Every city tile of the current region, established or not: region position x and z, size (small, medium, large), name, mayor, population and jobs, whether it has a save file, and which one is open. established_only=true lists only established cities. Works in the region and city views.",
-			Schema({ {"established_only", {{"type", "boolean"}}} }), Permission::Read, GameThread([](const json& arguments) { return ListRegionCities(arguments); }) });
+			Schema({ {"established_only", {{"type", "boolean"}}} }), Permission::Read, GameThread([](const json& arguments) { return ListRegionCities(arguments); }),
+			"{ region: string; folder: string; view: \"region\" | \"city\" | \"none\"; tiles: number; established: number; population: number; note: string; "
+			"cities: { x: number; z: number; size: { x: number; z: number }; size_class: \"small\" | \"medium\" | \"large\" | \"unknown\"; established: boolean; "
+			"has_save_file: boolean; name?: string; save_file?: string; mayor?: string; population?: number; commercial_jobs?: number; "
+			"industrial_jobs?: number; open?: boolean }[] }" });
 
 		tools.push_back({ "load_region",
 			"From the region view, switches to another region by its name or folder (list_regions), as the game's LoadRegion command, which needs the exact name of region.ini. Asks for confirmation; dry_run=true only previews.",
 			Schema(WithConfirm({ {"region", {{"type", "string"}}} }), json::array({ "region" })), Permission::Control,
-			Guarded(PlanLoadRegion, [](const json& a) { return LoadRegion(a); }, [](const json& p) { return "Switch to the region \"" + p.value("region", std::string()) + "\"?"; }) });
+			Guarded(PlanLoadRegion, [](const json& a) { return LoadRegion(a); }, [](const json& p) { return "Switch to the region \"" + p.value("region", std::string()) + "\"?"; }),
+			"({ action: string; region: string; folder: string; city_files: number; command: string; already_current?: boolean; warning?: string; "
+			"dry_run?: boolean; confirmation_required?: boolean; cancelled?: boolean; note?: string }) "
+			"| { action: string; region: string; folder: string; city_files: number; command: string; already_current?: boolean; warning?: string; "
+			"result?: any; requested?: boolean; note?: string }" });
 
 		tools.push_back({ "load_city",
 			"From the region view, opens a city tile of the current region, chosen by name or by its region position x and z (list_region_cities), as clicking it: a tile with a save file opens the saved city, an empty tile starts a new city. Works for unestablished tiles too, unlike the game's LoadCity command. Asks for confirmation; dry_run=true only previews.",
@@ -423,12 +433,18 @@ namespace ToolsCommon
 				{
 					const std::string what = p.contains("name") ? "\"" + p["name"].get<std::string>() + "\"" : std::string("the tile");
 					return "Open " + what + " at (" + std::to_string(p.value("x", 0)) + ", " + std::to_string(p.value("z", 0)) + ")" + (p.value("has_save_file", false) ? "?" : " as a new city?");
-				}) });
+				}),
+			"({ action: string; region: string; x: number; z: number; size_class: string; established: boolean; has_save_file: boolean; name?: string; how: string; "
+			"dry_run?: boolean; confirmation_required?: boolean; cancelled?: boolean; note?: string }) "
+			"| { action: string; region: string; x: number; z: number; size_class: string; established: boolean; has_save_file: boolean; name?: string; how: string; "
+			"requested: boolean; note: string }" });
 
 		tools.push_back({ "exit_to_region",
 			"Closes the open city and goes back to the region view. save=true (default) saves the city first; show_dialog=true lets the game ask the player instead. Asks for confirmation; dry_run=true only previews.",
 			Schema(WithConfirm({ {"save", {{"type", "boolean"}}}, {"show_dialog", {{"type", "boolean"}}} })), Permission::Control,
 			Guarded(PlanExitToRegion, [](const json& a) { return ExitToRegion(a); },
-				[](const json& p) { return "Close " + p.value("city", std::string("the city")) + (p.value("save", true) ? " (saving it first)" : " WITHOUT saving") + " and go back to the region?"; }) });
+				[](const json& p) { return "Close " + p.value("city", std::string("the city")) + (p.value("save", true) ? " (saving it first)" : " WITHOUT saving") + " and go back to the region?"; }),
+			"({ action: string; city: string; save: boolean; show_dialog: boolean; dry_run?: boolean; confirmation_required?: boolean; cancelled?: boolean; note?: string }) "
+			"| { action: string; city: string; save: boolean; show_dialog: boolean; save_requested: boolean | null; requested: boolean; note: string }" });
 	}
 }
