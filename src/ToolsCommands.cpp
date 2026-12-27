@@ -26,6 +26,8 @@
 #include "cISC4LotConfiguration.h"
 #include "cISC4LotConfigurationManager.h"
 #include "cISC4LotManager.h"
+#include "cISC4NetworkManager.h"
+#include "cISC4NetworkTool.h"
 #include "cISC4Occupant.h"
 #include "cISC4ZoneManager.h"
 #include "cISTETerrain.h"
@@ -39,6 +41,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -1075,6 +1078,55 @@ namespace
 		return plan;
 	}
 
+	// ------------------------------------------------------------------------------------------------- network pieces
+
+	// A click with the puzzle piece tool (cSC4ViewInputControlNetworkIntxTool::OnMouseDownL, 0x00661010) in 1.1.641.
+	const auto GetIntersectionRule = reinterpret_cast<void* (__cdecl*)(uint32_t id)>(0x00625380);
+	const auto PrepareIntersectionCells = reinterpret_cast<void(__thiscall*)(void* rule, int32_t x, int32_t z, cISC4NetworkTool* tool)>(0x006097E0);
+	const auto InsertIntersection = reinterpret_cast<bool(__thiscall*)(cISC4NetworkTool* tool, int32_t x, int32_t z, uint32_t id, uint32_t commit)>(0x0062CD50);
+
+	json PlanNetworkPiece(const json& arguments)
+	{
+		cISC4City* city = City();
+		if (!city) return NoCity();
+		const uint8_t guard[] = { 0x83, 0xEC, 0x5C, 0x53, 0x55, 0x56, 0x8B, 0xF1 };
+		if (std::memcmp(reinterpret_cast<const void*>(0x0062CD50), guard, sizeof(guard)) != 0) return Error("This tool needs SimCity 4 1.1.641.");
+		const uint32_t id = ParseId(arguments.at("piece"));
+		const int32_t x = arguments.at("x").get<int32_t>(), z = arguments.at("z").get<int32_t>();
+		if (!InCity(city, x, z)) return Error("The cell is outside the city.");
+		if (!GetIntersectionRule(id)) return Error("No network piece " + Hex(id) + " is loaded. Use the ID of a HighwayIntersectionInfo section of RUL0.");
+		return json{ {"action", "place_network_piece"}, {"piece", Hex(id)}, {"x", x}, {"z", z} };
+	}
+
+	json ApplyNetworkPiece(const json& arguments)
+	{
+		json plan = PlanNetworkPiece(arguments);
+		if (plan.contains("error")) return plan;
+		cISC4NetworkManager* manager = City()->GetNetworkManager();
+		cISC4NetworkTool* tool = manager ? manager->GetNetworkTool(cISC4NetworkOccupant::Highway, false) : nullptr;
+		if (!tool) return Error("Network tool unavailable.");
+		const uint32_t id = ParseId(arguments.at("piece"));
+		const int32_t x = plan["x"].get<int32_t>(), z = plan["z"].get<int32_t>();
+		tool->Init();
+		// The hover preview (commit 0) always comes before the click. NAM.dll corrects a FLEX piece in it, after the cells are prepared.
+		bool placed = false;
+		for (uint32_t commit : { 0u, 1u })
+		{
+			tool->Reset();
+			PrepareIntersectionCells(GetIntersectionRule(id), x, z, tool);
+			placed = InsertIntersection(tool, x, z, id, commit);
+		}
+		cRZBaseString reason;
+		if (!placed) tool->GetFailureReasonString(reason);
+		tool->Reset();
+		tool->Shutdown();
+		McpLog::Write("place_network_piece: %s at (%d, %d) %s", Hex(id).c_str(), x, z, placed ? "placed" : "refused");
+		if (!placed) return Error("The game refused the piece: " + std::string(reason.ToChar()));
+		RecordChange(Describe(plan), json::array());
+		plan["applied"] = true;
+		return plan;
+	}
+
 	// ------------------------------------------------------------------------------------------------- text decals
 
 	// TextDecal <text> <x> <z> [height 1-8] [r g b a] (handler at 0x004A34E0): positions in metres; the colour is read
@@ -1206,6 +1258,7 @@ namespace
 				+ std::to_string(plan.value("affected_cells", 0)) + " cells";
 		}
 		if (action == "place_building") return "Place the building " + plan.value("building", std::string()) + " at (" + std::to_string(plan.value("x", 0)) + ", " + std::to_string(plan.value("z", 0)) + ")";
+		if (action == "place_network_piece") return "Place the network piece " + plan.value("piece", std::string()) + " at (" + std::to_string(plan.value("x", 0)) + ", " + std::to_string(plan.value("z", 0)) + ")";
 		if (action == "place_text_decal") return "Write \"" + plan.value("text", std::string()) + "\" on the ground at (" + std::to_string(plan.value("x", 0)) + ", " + std::to_string(plan.value("z", 0)) + ")";
 		if (action == "set_city_info")
 		{
@@ -1555,6 +1608,12 @@ namespace ToolsCommon
 			Schema(WithConfirm({ {"building", {{"type", "string"}}}, {"x", {{"type", "integer"}}}, {"z", {{"type", "integer"}}} }), json::array({ "building", "x", "z" })), Permission::Build,
 			Guarded(PlanBuilding, ApplyBuilding, [](const json& p) { return Describe(p) + "?"; }),
 			"{ action: string; building: string; x: number; z: number; world_x: number; world_z: number; location_ok: boolean; warning?: string; " + kPreviewFlags + "; applied?: boolean }" });
+
+		tools.push_back({ "place_network_piece",
+			"Places a network puzzle piece (for example of the NAM), as a click with the puzzle piece tool: piece is the ID of its HighwayIntersectionInfo section in RUL0 with the rotation in the high digits (e.g. \"0x7F13\", \"0x17F13\"), x and z are the cell under the cursor. The game may refuse the place and then gives the reason. Asks for confirmation; dry_run=true only checks that the piece is loaded. Cannot be undone.",
+			Schema(WithConfirm({ {"piece", {{"type", "string"}}}, {"x", {{"type", "integer"}}}, {"z", {{"type", "integer"}}} }), json::array({ "piece", "x", "z" })), Permission::Build,
+			Guarded(PlanNetworkPiece, ApplyNetworkPiece, [](const json& p) { return Describe(p) + "?"; }),
+			"{ action: string; piece: string; x: number; z: number; " + kPreviewFlags + "; applied?: boolean }" });
 
 		tools.push_back({ "place_text_decal",
 			"Writes text on the ground at the centre of a cell (the game's TextDecal command): text up to 64 characters, height 1 to 8 (default 1), color white (default), black, red, green, blue, yellow, orange or #RRGGBB. Asks for confirmation; dry_run=true only previews. Cannot be undone.",

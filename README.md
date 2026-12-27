@@ -199,6 +199,7 @@ commands directly through the game's command server: no command line argument an
 | `set_altitude` | `points` (`x`, `z`, `altitude`), `allow_demolition` | Sets the altitude of up to 4096 terrain vertices, for slopes and shapes; `undo_last_change` restores them. | `AllowBuild=1` |
 | `apply_terrain_brush` | `brush`, `x1`, `z1`, `x2`, `z2`, `radius`, `strength`, `allow_large`, `allow_demolition` | One stroke of a game terrain brush (mountain, valley, level, smooth...); previews the affected cells. A radius above 8 cells, a stroke above 32 cells or a strength above 2 only with `allow_large=true`. | `AllowBuild=1` |
 | `place_building` | `building`, `x`, `z` | Places a building without a lot by its building exemplar instance ID (the game's `PlaceBuilding` command is broken). | `AllowBuild=1` |
+| `place_network_piece` | `piece`, `x`, `z` | Places a network puzzle piece, for example of the NAM, by the ID of its `HighwayIntersectionInfo` section in RUL0 (rotation in the high digits: `0x7F13`, `0x17F13`...). | `AllowBuild=1` |
 | `place_text_decal` | `text`, `x`, `z`, `height`, `color` | Writes text on the ground, as the game's `TextDecal` command. | `AllowBuild=1` |
 | `set_city_info` | `city_name`, `mayor_name` | Renames the city and the mayor. | `AllowControl=1` |
 | `run_game_command` | `command` | Runs any command line, after its class is checked (see below). | `AllowControl=1` |
@@ -514,7 +515,7 @@ timeout on progress then never cut the call. Other clients may stop waiting earl
 | `Port` | `8765` | TCP port on `127.0.0.1`. Change it if another program uses 8765. |
 | `AllowControl` | `1` | `0` removes `set_speed`, `wait_months`, `save_city`, `set_funding`, `set_building_funding`, `set_tax`, `set_ordinance`, `set_city_info`, `load_region`, `load_city`, `exit_to_region` and `run_game_command`. |
 | `AllowCheats` | `1` | `0` removes `run_cheat` and refuses the commands of other DLL plugins in `run_game_command`. |
-| `AllowBuild` | `1` | `0` removes `place_zone`, `place_lot`, `place_network`, `demolish`, `place_flora`, `set_terrain`, `set_altitude`, `apply_terrain_brush`, `place_building` and `place_text_decal`, and refuses the build commands of `run_game_command`. |
+| `AllowBuild` | `1` | `0` removes `place_zone`, `place_lot`, `place_network`, `demolish`, `place_flora`, `set_terrain`, `set_altitude`, `apply_terrain_brush`, `place_building`, `place_network_piece` and `place_text_decal`, and refuses the build commands of `run_game_command`. |
 | `AllowDangerousCommands` | `0` | `1` lets `run_game_command` run the dangerous game commands (quit, scripts, browser, files at any path, window commands). `CreateException` is never run. |
 | `ReadOnly` | `0` | `1` turns off `AllowControl`, `AllowCheats`, `AllowBuild` and `AllowDangerousCommands` at once. |
 | `ConfirmChanges` | `1` | Tools that change the city ask for a confirmation (see [Tools](#tools)); `0` applies at once. |

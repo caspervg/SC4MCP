@@ -11,6 +11,7 @@ All notable changes to SC4MCP are listed here, newest first. Versions follow
   the changes. Scripts are saved in `SC4MCP_scripts`. `CodeMode=0` gives the tools as before.
 - New tools: `set_altitude` (terrain vertices, can be undone), `apply_terrain_brush` (the game's terrain brushes, with
   a size cap), `place_building` and `place_text_decal`. `save_city` gets `quick`.
+- New tool `place_network_piece`: places a network puzzle piece (for example of the NAM) as a click with its tool does.
 - Fixed: game commands with arguments (for example `GetCellAltitude 10 20`) failed with "no command registered".
   This broke `get_terrain`, `place_lot`, `place_network`, `demolish`, `set_terrain` and `run_game_command`.
 - `query_cell` gives the travellers on the cell, per type (walk, car, passenger train and so on).
