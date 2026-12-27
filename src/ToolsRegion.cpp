@@ -176,7 +176,8 @@ namespace
 	{
 		std::vector<Tile> tiles;
 		SC4List<cRZAutoRefCount<cISC4RegionalCity>> list;
-		if (!region || !region->GetAllCities(list)) return tiles;
+		if (!region) return tiles;
+		region->GetAllCities(list); // returns false although it fills the list
 		for (const auto& entry : list)
 		{
 			cISC4RegionalCity* city = entry;

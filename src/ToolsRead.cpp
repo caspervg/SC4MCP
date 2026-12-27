@@ -601,7 +601,24 @@ namespace
 			out["powered"] = power->IsPowered(x, z);
 			out["power_consumption"] = power->GetMonthlyConsumption(x, z);
 		}
-		if (cISC4TrafficSimulator* traffic = city->GetTrafficSimulator()) out["congestion"] = GridValue(traffic->GetCongestionMap(), x, z);
+		if (cISC4TrafficSimulator* traffic = city->GetTrafficSimulator())
+		{
+			out["congestion"] = GridValue(traffic->GetCongestionMap(), x, z);
+			// The order of cISC4TrafficSimulator::TravelType.
+			static const char* const types[] = { "walk", "car", "bus", "passenger_train", "freight_truck", "freight_train", "subway", "elevated_train", "monorail" };
+			json travellers = json::object();
+			for (uint32_t type = 0; type < std::size(types); ++type)
+			{
+				uint32_t usage = 0;
+				for (const bool evening : { false, true })
+				{
+					const auto* density = traffic->GetTrafficEdgeDensity(static_cast<uint8_t>(x), static_cast<uint8_t>(z), static_cast<cISC4TrafficSimulator::TravelType>(type), evening);
+					if (density) usage += density->usage;
+				}
+				if (usage) travellers[types[type]] = usage;
+			}
+			out["travellers"] = travellers;
+		}
 		return out;
 	}
 
@@ -902,7 +919,7 @@ namespace ToolsCommon
 			" land_value?: number; land_value_type?: string;"
 			" pollution?: { air?: number; water?: number; garbage?: number; radioactive: boolean; active_landfill: boolean };"
 			" crime?: number | null; police_coverage?: number | null; fire_protection?: number | null; powered?: boolean;"
-			" power_consumption?: number; congestion?: number | null }" });
+			" power_consumption?: number; congestion?: number | null; travellers?: Record<string, number> }" });
 
 		tools.push_back({ "get_map_stats",
 			"Statistics of a city map: min, max, average, histogram and the worst cells. Maps: zones, land_value, crime, air_pollution, water_pollution, garbage, fire_protection, police_coverage, congestion, powered. developed_only=true counts only cells with a lot.",

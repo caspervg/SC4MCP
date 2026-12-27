@@ -160,7 +160,7 @@ namespace ToolsCommon
 		std::string text;
 		const bool ran = MainThreadQueue::Run([&]() -> std::string
 		{
-			try { return work().dump(); }
+			try { return work().dump(-1, ' ', false, json::error_handler_t::replace); }
 			catch (const std::exception& error) { return Error(std::string("Game thread: ") + error.what()).dump(); }
 		}, text, timeout);
 		if (!ran)

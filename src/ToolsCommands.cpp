@@ -711,7 +711,6 @@ namespace
 		plan["lots"] = LotsIn(city, r, lots, plopped);
 		plan["lots_affected"] = lots;
 		if (haveSea && altitude < sea) plan["warning"] = "The new altitude is below the sea level: the cells will be under water.";
-		plan["command"] = "SetCellAltitude " + std::to_string(r.x1) + " " + std::to_string(r.z1) + " " + std::to_string(r.x2) + " " + std::to_string(r.z2) + " " + Num(altitude);
 		if (lots > 0 && !arguments.value("allow_demolition", false))
 		{
 			plan["error"] = "The rectangle contains " + std::to_string(lots) + " lot(s); changing the terrain under them can destroy them. Pass allow_demolition=true to do it anyway.";
@@ -755,9 +754,11 @@ namespace
 			plan["size"] = json{ {"x", sizeX}, {"z", sizeZ} };
 			// East and west facings turn the lot by 90 degrees.
 			const int32_t spanX = static_cast<int32_t>(facing % 2 ? sizeZ : sizeX), spanZ = static_cast<int32_t>(facing % 2 ? sizeX : sizeZ);
-			Rect r{ x, z, x + std::max(spanX, 1) - 1, z + std::max(spanZ, 1) - 1 };
+			// PlaceLot takes the middle cell of the lot. With an even size that is the cell after the middle.
+			const int32_t left = x - spanX / 2, top = z - spanZ / 2;
+			Rect r{ left, top, left + std::max(spanX, 1) - 1, top + std::max(spanZ, 1) - 1 };
 			plan["estimated_rect"] = RectJson(r);
-			if (!InCity(city, r.x2, r.z2)) plan["warning"] = "The lot may extend past the edge of the city from this cell; the game will refuse it.";
+			if (!InCity(city, r.x1, r.z1) || !InCity(city, r.x2, r.z2)) plan["warning"] = "The lot may extend past the edge of the city from this cell; the game will refuse it.";
 			else
 			{
 				size_t lots = 0, plopped = 0;
@@ -812,6 +813,7 @@ namespace
 		json plan{ {"action", "place_network"}, {"network", kNetworks[type]}, {"type", type}, {"from", json{ {"x", x1}, {"z", z1} }}, {"to", json{ {"x", x2}, {"z", z2} }},
 			{"length_cells", length} };
 		if (x1 != x2 && z1 != z2 && std::abs(x2 - x1) != std::abs(z2 - z1)) plan["note"] = "The ends are not on a straight or diagonal line: the game draws its own path between them, as when dragging the tool.";
+		plan["warning"] = "The game does not report a refused path (slope, lots in the way). Look at a snapshot to see what it built.";
 		plan["command"] = "PlaceNetwork " + std::to_string(type) + " " + std::to_string(x1) + " " + std::to_string(z1) + " " + std::to_string(x2) + " " + std::to_string(z2);
 		return plan;
 	}
@@ -882,6 +884,8 @@ namespace
 
 	std::string Describe(const json& plan);
 
+	constexpr size_t kMaxVertices = 65 * 65; // the corners of 64 x 64 cells
+
 	// The SetAltitude game command is broken in 1.1.641 (cSTETerrain::DoMessage at 0x0074A470 passes x / 16 as both
 	// vertex coordinates and drops z), so set_altitude calls cISTETerrain::SetAltitudeAtVertex directly.
 	json PlanAltitude(const json& arguments)
@@ -891,7 +895,7 @@ namespace
 		cISTETerrain* terrain = city->GetTerrain();
 		if (!terrain) return Error("Terrain unavailable.");
 		const json& points = arguments.at("points");
-		if (!points.is_array() || points.empty() || points.size() > 4096) return Error("points must be a list of 1 to 4096 {x, z, altitude} vertices.");
+		if (!points.is_array() || points.empty() || points.size() > kMaxVertices) return Error("points must be a list of 1 to " + std::to_string(kMaxVertices) + " {x, z, altitude} vertices.");
 		const int32_t cellsX = city->CellCountX(), cellsZ = city->CellCountZ();
 		Rect r{ cellsX, cellsZ, -1, -1 };
 		double low = 1e30, high = -1e30, newLow = 1e30, newHigh = -1e30;
@@ -935,6 +939,9 @@ namespace
 			undo.insert(undo.begin(), json{ {"x", x}, {"z", z}, {"altitude", terrain->GetAltitudeAtVertex(x, z)} });
 			terrain->SetAltitudeAtVertex(x, z, p["altitude"].get<float>());
 		}
+		// Without this the old terrain stays on the screen and networks still follow it.
+		const json& cells = plan["cells_touched"];
+		terrain->RedisplayTerrain(true, true, SC4Rect<int32_t>(cells["x1"], cells["z1"], cells["x2"], cells["z2"]), 0);
 		McpLog::Write("set_altitude: %u vertices", static_cast<unsigned>(undo.size()));
 		RecordChange(Describe(plan), json::array({ json{ {"tool", "set_altitude"}, {"arguments", json{ {"points", undo}, {"allow_demolition", true} }} } }));
 		plan["applied"] = true;
@@ -1142,10 +1149,31 @@ namespace
 			if (result.contains("error")) return result;
 			results.push_back(result);
 		}
-		if (record) RecordChange(description, json::array());
+		const bool applied = std::all_of(results.begin(), results.end(), [](const json& r) { return r.value("ok", false); });
+		if (record && applied) RecordChange(description, json::array());
+		json out = plan;
+		out["applied"] = applied;
+		if (!applied) out["warning"] = "The game refused the command.";
+		out["results"] = results;
+		return out;
+	}
+
+	// The SetCellAltitude game command reports success but changes nothing, so the altitude goes through the vertices.
+	json ApplyTerrain(const json& arguments)
+	{
+		const json plan = PlanTerrain(arguments);
+		if (plan.contains("error")) return plan;
+		if (plan.contains("command")) return ApplyPlan(plan, Describe(plan), true);
+		const json& r = plan["rect"];
+		json points = json::array();
+		for (int32_t z = r["z1"]; z <= r["z2"].get<int32_t>() + 1; ++z)
+		{
+			for (int32_t x = r["x1"]; x <= r["x2"].get<int32_t>() + 1; ++x) points.push_back(json{ {"x", x}, {"z", z}, {"altitude", plan["new_altitude"]} });
+		}
+		const json result = ApplyAltitude(json{ {"points", points}, {"allow_demolition", true} });
+		if (result.contains("error")) return result;
 		json out = plan;
 		out["applied"] = true;
-		out["results"] = results;
 		return out;
 	}
 
@@ -1463,7 +1491,7 @@ namespace ToolsCommon
 			" format?: string; note?: string; _image?: { data: string; mimeType: string } }" });
 
 		tools.push_back({ "place_lot",
-			"Places a lot by the instance ID of its lot configuration exemplar (as the game's PlaceLot command): x and z are the cell of its corner, facing north/east/south/west (default south), plop_effects (default true). Checks that the lot is loaded and previews its size, name and the cells it would cover; the game charges the plop cost and may refuse the place. Asks for confirmation; dry_run=true only previews. Cannot be undone.",
+			"Places a lot by the instance ID of its lot configuration exemplar (as the game's PlaceLot command): x and z are its middle cell (estimated_rect shows the cells it covers), facing north/east/south/west (default south), plop_effects (default true). Checks that the lot is loaded and previews its size, name and the cells it would cover; the game charges the plop cost and may refuse the place. Asks for confirmation; dry_run=true only previews. Cannot be undone.",
 			Schema(WithConfirm({ {"lot", {{"type", "string"}, {"description", "Lot configuration exemplar instance ID, e.g. \"0x6534284a\"."}}}, {"x", {{"type", "integer"}}}, {"z", {{"type", "integer"}}},
 				{"facing", {{"type", "string"}}}, {"plop_effects", {{"type", "boolean"}}} }), json::array({ "lot", "x", "z" })), Permission::Build,
 			PlanTool(PlanLot),
@@ -1477,7 +1505,7 @@ namespace ToolsCommon
 				json::array({ "network", "x1", "z1", "x2", "z2" })), Permission::Build,
 			PlanTool(PlanNetwork),
 			"{ action: string; network: string; type: number; from: { x: number; z: number }; to: { x: number; z: number }; length_cells: number;"
-			" command: string; " + kPlanToolTail });
+			" warning?: string; command: string; " + kPlanToolTail });
 
 		tools.push_back({ "demolish",
 			"Demolishes everything in a rectangle of up to 64 x 64 cells (lots, networks, flora), as the game's Demolish command: effect default, none or explode. Previews the lots that would go; plopped buildings (civic, utility, reward, landmark) are refused unless allow_plopped=true. Asks for confirmation; dry_run=true only previews. Cannot be undone.",
@@ -1494,16 +1522,16 @@ namespace ToolsCommon
 			"{ action: string; flora: string; x: number; z: number; world_x: number; world_z: number; " + kPreviewFlags + "; applied?: boolean }" });
 
 		tools.push_back({ "set_terrain",
-			"Changes the terrain: altitude (metres) of a cell or a rectangle of up to 64 x 64 cells (SetCellAltitude), or sea_level (SetSeaLevel). Previews the current altitude and the lots in the rectangle; lots are refused unless allow_demolition=true, because changing the terrain under them can destroy them. Asks for confirmation; dry_run=true only previews. Cannot be undone.",
+			"Changes the terrain: altitude (metres) of a cell or a rectangle of up to 64 x 64 cells, or sea_level (SetSeaLevel). Previews the current altitude and the lots in the rectangle; lots are refused unless allow_demolition=true, because changing the terrain under them can destroy them. Asks for confirmation; dry_run=true only previews. undo_last_change restores the old altitudes, but not the sea level.",
 			Schema(WithConfirm({ {"x1", {{"type", "integer"}}}, {"z1", {{"type", "integer"}}}, {"x2", {{"type", "integer"}}}, {"z2", {{"type", "integer"}}},
 				{"altitude", {{"type", "number"}}}, {"sea_level", {{"type", "number"}}}, {"allow_demolition", {{"type", "boolean"}}} })), Permission::Build,
-			PlanTool(PlanTerrain),
+			Guarded(PlanTerrain, ApplyTerrain, [](const json& p) { return Describe(p) + "?"; }),
 			"{ action: string; current_sea_level?: number; new_sea_level?: number; rect?: { x1: number; z1: number; x2: number; z2: number }; cells?: number;"
 			" current_altitude_corners?: { min: number; max: number }; new_altitude?: number; lots?: { x: number; z: number; building: string; plopped: boolean }[];"
-			" lots_affected?: number; warning?: string; command: string; " + kPlanToolTail });
+			" lots_affected?: number; warning?: string; command?: string; " + kPlanToolTail });
 
 		tools.push_back({ "set_altitude",
-			"Sets the altitude (metres) of terrain vertices, for slopes and shapes that set_terrain cannot make: points = [{x, z, altitude}], at most 4096. Vertices are cell corners, from 0 to the number of cells. Lots on the touched cells are refused unless allow_demolition=true. Asks for confirmation; dry_run=true only previews. undo_last_change restores the old altitudes.",
+			"Sets the altitude (metres) of terrain vertices, for slopes and shapes that set_terrain cannot make: points = [{x, z, altitude}], at most 4225 (the corners of 64 x 64 cells). Vertices are cell corners, from 0 to the number of cells. Lots on the touched cells are refused unless allow_demolition=true. Asks for confirmation; dry_run=true only previews. undo_last_change restores the old altitudes.",
 			Schema(WithConfirm({ {"points", json{ {"type", "array"}, {"items", json{ {"type", "object"}, {"properties", json{ {"x", {{"type", "integer"}}}, {"z", {{"type", "integer"}}},
 				{"altitude", {{"type", "number"}}} }} }} }}, {"allow_demolition", {{"type", "boolean"}}} }), json::array({ "points" })), Permission::Build,
 			Guarded(PlanAltitude, ApplyAltitude, [](const json& p) { return Describe(p) + "?"; }),
