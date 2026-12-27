@@ -158,15 +158,25 @@ namespace ToolsCommon
 	json OnGameThread(const std::function<json()>& work, bool& isError)
 	{
 		std::string text;
-		const bool ran = MainThreadQueue::Run([&]() -> std::string
+		// The job keeps its own copy of the work: a job that opens a dialog goes on after this call has timed out.
+		const bool ran = MainThreadQueue::Run([work]() -> std::string
 		{
-			try { return work().dump(); }
+			try { return work().dump(-1, ' ', false, json::error_handler_t::replace); }
 			catch (const std::exception& error) { return Error(std::string("Game thread: ") + error.what()).dump(); }
 		}, text);
 		if (!ran)
 		{
 			isError = true;
-			return Error("The game did not answer in time (loading, minimized or a dialog is open).");
+			// The message loop of a modal dialog still runs queued jobs, so the game can name the dialog.
+			if (MainThreadQueue::Run([] { return ModalDialogs().dump(-1, ' ', false, json::error_handler_t::replace); }, text, std::chrono::seconds(2)))
+			{
+				const json dialogs = json::parse(text, nullptr, false);
+				if (dialogs.is_array() && !dialogs.empty())
+				{
+					return json{ {"error", "A dialog of the game is open and holds this call. Read open_dialogs and close the dialog with press_dialog_button. The game then finishes the call, so check the result before you repeat it."}, {"open_dialogs", dialogs} };
+				}
+			}
+			return Error("The game did not answer in time (loading or minimized).");
 		}
 		json result = json::parse(text, nullptr, false);
 		if (result.is_discarded())
@@ -182,7 +192,7 @@ namespace ToolsCommon
 	{
 		return [work](const json& arguments, bool& isError, const Tools::Context&) -> json
 		{
-			return OnGameThread([&] { return work(arguments); }, isError);
+			return OnGameThread([work, arguments] { return work(arguments); }, isError);
 		};
 	}
 

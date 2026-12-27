@@ -97,7 +97,8 @@ namespace
 		"view ones, and dedicated tools place lots and networks, demolish, shape the terrain, move the camera and take "
 		"screenshots. Regions: list_regions, load_region, list_region_cities, load_city (any tile, by name or position) and "
 		"exit_to_region; they and get_game_info also work in the region view. "
-		"The game must be running with a city open; while a dialog is open the tools time out.";
+		"The game must be running with a city open. A modal dialog stops the game time: list_dialogs reads the open "
+		"dialogs and press_dialog_button presses one of their buttons.";
 
 	json Error(const json& id, int code, const std::string& message)
 	{

@@ -78,6 +78,7 @@
     <ClCompile Include="src\ToolsMore.cpp" />
     <ClCompile Include="src\Events.cpp" />
     <ClCompile Include="src\ToolsRead.cpp" />
+    <ClCompile Include="src\ToolsDialogs.cpp" />
     <ClCompile Include="src\ToolsRegion.cpp" />
     <ClCompile Include="vendor\gzcom-dll\gzcom-dll\src\cRZBaseString.cpp">
       <WarningLevel>TurnOffAllWarnings</WarningLevel>

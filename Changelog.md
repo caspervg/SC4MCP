@@ -5,6 +5,14 @@ All notable changes to SC4MCP are listed here, newest first. Versions follow
 
 ## Unreleased
 
+- New tools `list_dialogs` (title, text and buttons of the open dialogs, modal or not) and `press_dialog_button`.
+- A tool that times out because a modal dialog is open returns that dialog in `open_dialogs`. `wait_months` stops when
+  a modal dialog opens, because the dialog stops the game time.
+- `wait_months` sends its progress every two seconds instead of once per month, and stops when a disaster begins, because
+  a disaster stops the calendar. A second call waits for the end of the disaster.
+- `save_city` returns an error while the game does not allow a save (a disaster), instead of opening the "Saving
+  Disabled" box. `exit_to_region` then keeps the city open: before, it left the city without saving it.
+- Fixed: a tool call that timed out in a dialog used memory of the finished call when the dialog closed.
 - Fixed: lot occupancy, jailed percent, police station efficiency and power plant efficiency and condition were read
   with the wrong signature, which gave wrong values and could corrupt the stack. The game returns these as
   `SC4Percentage` through a hidden pointer; the gzcom-dll headers declare `float` or `uint32_t`.

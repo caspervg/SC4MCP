@@ -368,6 +368,10 @@ namespace
 	{
 		cISC4AppPtr app;
 		if (!app || !app->GetCity()) return Error("No city is open.");
+		if (arguments.value("save", true) && !arguments.value("show_dialog", false) && app->GetCity()->IsSaveDisabled())
+		{
+			return Error("The game does not allow a save now (usually a disaster is running), so the city stays open. Try again when it is over, or pass save=false to leave without saving.");
+		}
 		cRZBaseString name;
 		app->GetCity()->GetCityName(name);
 		return json{ {"action", "exit_to_region"}, {"city", name.ToChar()}, {"save", arguments.value("save", true)}, {"show_dialog", arguments.value("show_dialog", false)} };

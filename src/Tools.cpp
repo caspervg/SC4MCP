@@ -64,6 +64,7 @@ namespace
 			AddMoreTools(all);
 			AddCommandTools(all);
 			AddRegionTools(all);
+			AddDialogTools(all);
 			return all;
 		}();
 		return tools;
@@ -325,23 +326,29 @@ namespace
 	int MonthIndex(const json& date) { return date["year"].get<int>() * 12 + date["month"].get<int>(); }
 
 	// Lets the simulation run until `months` months have passed (or `timeout_seconds`), then pauses it. Sends a
-	// progress notification at every new month when the client asked for progress.
+	// progress notification with the date every two seconds when the client asked for progress.
 	json WaitMonths(int months, int speed, int timeoutSeconds, bool& isError, const Tools::Progress& progress)
 	{
 		json start = OnGameThread([&]() -> json
 		{
 			cISC4City* city = City();
 			if (!city || !city->GetSimulator()) return NoCity();
-			return DateOf(city->GetSimulator());
+			json today = DateOf(city->GetSimulator());
+			today["disaster"] = city->IsSaveDisabled();
+			return today;
 		}, isError);
 		if (isError || !start.contains("year")) return start;
+		// A new disaster ends the wait. One that runs already at the start does not, so a second call waits for its end.
+		bool knownDisaster = start["disaster"];
+		start.erase("disaster");
 		bool speedError = false;
 		SetSpeed(speed, speedError);
 
 		const int startIndex = MonthIndex(start);
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeoutSeconds);
-		json now = start;
-		int reported = 0;
+		json now = start, dialogs = json::array();
+		double reported = 0;
+		auto nextReport = std::chrono::steady_clock::now();
 		if (progress) progress(0, months, "Started at " + start["text"].get<std::string>());
 		while (std::chrono::steady_clock::now() < deadline)
 		{
@@ -351,24 +358,45 @@ namespace
 			{
 				cISC4City* city = City();
 				if (!city || !city->GetSimulator()) return NoCity();
-				return DateOf(city->GetSimulator());
+				json today = DateOf(city->GetSimulator());
+				today["open_dialogs"] = ModalDialogs();
+				today["disaster"] = city->IsSaveDisabled();
+				return today;
 			}, pollError);
 			if (pollError || !date.contains("year")) continue;
+			dialogs = date["open_dialogs"];
 			now = date;
 			const int passed = MonthIndex(now) - startIndex;
-			if (progress && passed > reported)
+			const bool disaster = now["disaster"];
+			const double done = passed + (now["day"].get<int>() - start["day"].get<int>()) / 32.0;
+			if (progress && (done > reported || disaster) && std::chrono::steady_clock::now() >= nextReport)
 			{
-				reported = passed;
-				progress(std::min(passed, months), months, "Reached " + now["text"].get<std::string>());
+				reported = std::max(done, reported + 0.001); // MCP: the value must increase with every notification
+				progress(std::min<double>(reported, months), months, (disaster ? "A disaster stops the calendar at " : "Reached ") + now["text"].get<std::string>());
+				nextReport = std::chrono::steady_clock::now() + std::chrono::seconds(2);
 			}
-			if (passed >= months) break;
+			// A modal dialog stops the time, and no other call can close it while this one runs.
+			if (passed >= months || !dialogs.empty() || (disaster && !knownDisaster)) break;
+			if (knownDisaster && !disaster) SetSpeed(speed, speedError); // The game ignores a new speed during a disaster.
+			knownDisaster = disaster;
 		}
 		bool stopError = false;
 		SetSpeed(0, stopError);
 		json status = OnGameThread(GetCityStatus, stopError);
 		const bool reached = now.contains("year") && MonthIndex(now) - startIndex >= months;
-		return json{ {"start_date", start}, {"months_requested", months}, {"months_passed", now.contains("year") ? MonthIndex(now) - startIndex : 0},
+		json out{ {"start_date", start}, {"months_requested", months}, {"months_passed", now.contains("year") ? MonthIndex(now) - startIndex : 0},
 			{"reached", reached}, {"status", status} };
+		if (!dialogs.empty())
+		{
+			out["open_dialogs"] = dialogs;
+			out["note"] = "A modal dialog stops the game time. Close it with press_dialog_button, then call wait_months again.";
+		}
+		else if (!reached && now.value("disaster", false))
+		{
+			out["disaster"] = true;
+			out["note"] = "The game does not allow a save now, so a disaster is probably running. The calendar stands still until it is over. Call wait_months again to wait for the end.";
+		}
+		return out;
 	}
 }
 
@@ -425,7 +453,7 @@ namespace ToolsCommon
 			} });
 
 		tools.push_back({ "wait_months",
-			"Runs the simulation for the given number of game months (at speed 1-4), then pauses and returns the city status. Waits at most timeout_seconds (default 50) of real time. Sends progress notifications when the client asks for them.",
+			"Runs the simulation for the given number of game months (at speed 1-4), then pauses and returns the city status. Stops earlier, with a note, when a modal dialog opens or a disaster begins. Waits at most timeout_seconds (default 50) of real time. Sends progress notifications when the client asks for them.",
 			Schema({ {"months", {{"type", "integer"}, {"minimum", 1}, {"maximum", 120}}}, {"speed", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4}}},
 				{"timeout_seconds", {{"type", "integer"}, {"minimum", 5}, {"maximum", 600}}} }, json::array({ "months" })), Permission::Control,
 			[](const json& arguments, bool& isError, const Tools::Context& context) -> json
@@ -483,7 +511,7 @@ namespace ToolsCommon
 	{
 		return [preview, apply, question](const json& arguments, bool& isError, const Tools::Context& context) -> json
 		{
-			json plan = OnGameThread([&] { return preview(arguments); }, isError);
+			json plan = OnGameThread([preview, arguments] { return preview(arguments); }, isError);
 			if (isError) return plan;
 			if (arguments.value("dry_run", false))
 			{
@@ -506,7 +534,7 @@ namespace ToolsCommon
 					return plan;
 				}
 			}
-			json result = OnGameThread([&] { return apply(arguments); }, isError);
+			json result = OnGameThread([apply, arguments] { return apply(arguments); }, isError);
 			return result;
 		};
 	}

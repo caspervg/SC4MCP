@@ -29,6 +29,7 @@ set(SC4MCP_SOURCES
   src/ToolsMore.cpp
   src/Events.cpp
   src/ToolsRead.cpp
+  src/ToolsDialogs.cpp
   src/ToolsRegion.cpp
 )
 set(GZCOM_SOURCES

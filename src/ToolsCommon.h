@@ -49,6 +49,7 @@ namespace ToolsCommon
 	void AddMoreTools(std::vector<ToolDef>& tools);
 	void AddCommandTools(std::vector<ToolDef>& tools);
 	void AddRegionTools(std::vector<ToolDef>& tools);
+	void AddDialogTools(std::vector<ToolDef>& tools);
 
 	// Changes made by the tools, newest last, with the calls that undo them (undo_last_change).
 	void RecordChange(const std::string& description, json undoCalls);
@@ -98,6 +99,9 @@ namespace ToolsCommon
 
 	// Runs work on the game thread and returns its JSON result; sets isError on a timeout or an "error" key.
 	json OnGameThread(const std::function<json()>& work, bool& isError);
+
+	// The modal dialogs that are open now, as list_dialogs describes them. Runs on the game thread.
+	json ModalDialogs();
 
 	// A handler that runs work on the game thread.
 	Handler GameThread(std::function<json(const json& arguments)> work);

@@ -526,7 +526,7 @@ namespace
 		if (const KnownCommand* known = FindKnown(name)) plan["summary"] = known->summary;
 		std::string why;
 		if (!ClassAllowed(kind, why)) plan["error"] = "\"" + name + "\" is a " + ClassName(kind) + " command: " + why + ".";
-		if (kind == C::Modal) plan["warning"] = "This command opens a modal dialog: the game waits for the player and SC4MCP's other tools time out until the dialog is closed.";
+		if (kind == C::Modal) plan["warning"] = "This command opens a modal dialog: the game time stops until the dialog is closed (list_dialogs, press_dialog_button).";
 		return plan;
 	}
 
@@ -1183,7 +1183,7 @@ namespace ToolsCommon
 				const CommandClass kind = Classify(FirstToken(line));
 				if ((kind == C::Read || kind == C::View) && !arguments.value("dry_run", false))
 				{
-					return OnGameThread([&] { return Execute(line); }, isError);
+					return OnGameThread([line] { return Execute(line); }, isError);
 				}
 				return guardedCommand(arguments, isError, context);
 			} });

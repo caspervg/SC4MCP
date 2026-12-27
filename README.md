@@ -131,8 +131,10 @@ placed in late folders on purpose.
 | Tool | Parameters | Description | Requires |
 |---|---|---|---|
 | `set_speed` | `speed` (0-4) | Pause (0) or run at speed 1 to 4; returns the state once the game has applied it. | `AllowControl=1` |
-| `wait_months` | `months` (1-120), `speed` (1-4), `timeout_seconds` (5-600, default 50) | Runs N game months, then pauses and returns the city status. Sends progress notifications. | `AllowControl=1` |
-| `save_city` | - | Saves the city, as Ctrl+S. | `AllowControl=1` |
+| `wait_months` | `months` (1-120), `speed` (1-4), `timeout_seconds` (5-600, default 50) | Runs N game months, then pauses and returns the city status. Stops earlier when a modal dialog opens or a disaster begins. Sends the date as a progress notification every two seconds. | `AllowControl=1` |
+| `save_city` | - | Saves the city, as Ctrl+S. Fails while the game does not allow a save (a disaster). | `AllowControl=1` |
+| `list_dialogs` | - | The open dialogs, the modal ones first: ID, title, text, buttons and whether the dialog is modal (a modal dialog stops the game time). Works in the region view. | - |
+| `press_dialog_button` | `dialog` (ID), `button` (ID or caption), `dry_run`, `confirm` | Presses a button of an open dialog, as a click does, and returns the dialogs that are open afterwards. | `AllowControl=1` |
 | `set_funding` | `department`, `percent` | Funding slider of a budget department. | `AllowControl=1` |
 | `set_building_funding` | `x`, `z`, `percent`, `purpose` (optional) | Local funding of one building. | `AllowControl=1` |
 | `set_tax` | `type` (`r_low`... `i_hightech`, `residential`, `commercial`, `industrial`, `all`), `rate` (0-20) | Tax rate, in 0.1 steps. | `AllowControl=1` |
@@ -144,7 +146,7 @@ placed in late folders on purpose.
 | `run_scenario` | `steps`, `stop_on_failure`, `dry_run`, `confirm` | Runs a list of steps (a tool with its arguments, `wait_months`, and checks on the results) and returns PASS or FAIL with every step; progress per step; one confirmation for the whole scenario. See [Test scenarios](#test-scenarios). | `AllowControl=1` |
 
 The tools that change the city (`set_funding`, `set_building_funding`, `set_tax`, `set_ordinance`, `take_loan`,
-`undo_last_change`, `place_zone`, `run_cheat`) accept `dry_run=true` (only describe the change) and, with `ConfirmChanges=1` (default), ask before
+`undo_last_change`, `place_zone`, `run_cheat`) and `press_dialog_button` accept `dry_run=true` (only describe the change) and, with `ConfirmChanges=1` (default), ask before
 applying: a client that supports MCP elicitation shows the user a confirmation; with other clients the tool returns a
 preview with `confirmation_required` and applies the change only when called again with `confirm=true`.
 
@@ -467,7 +469,7 @@ the tunnel when you are done. Prefer a desktop client from the list above.
 
 `wait_months` holds the call open until the months have passed (by default at most 50 seconds, up to
 `timeout_seconds`). When the client sends a `progressToken` and accepts `text/event-stream`, SC4MCP sends a progress
-notification at every new game month and the result at the end, on the same response; clients that reset their
+notification with the date every two seconds and the result at the end, on the same response; clients that reset their
 timeout on progress then never cut the call. Other clients may stop waiting earlier: raise the client's tool timeout
 (for example `tool_timeout_sec` in Codex) before asking for more than 50 seconds.
 
@@ -479,7 +481,7 @@ timeout on progress then never cut the call. Other clients may stop waiting earl
 |---|---|---|
 | `Enabled` | `1` | `0` turns the plugin off. |
 | `Port` | `8765` | TCP port on `127.0.0.1`. Change it if another program uses 8765. |
-| `AllowControl` | `1` | `0` removes `set_speed`, `wait_months`, `save_city`, `set_funding`, `set_building_funding`, `set_tax`, `set_ordinance`, `set_city_info`, `load_region`, `load_city`, `exit_to_region` and `run_game_command`. |
+| `AllowControl` | `1` | `0` removes `set_speed`, `wait_months`, `save_city`, `press_dialog_button`, `set_funding`, `set_building_funding`, `set_tax`, `set_ordinance`, `set_city_info`, `load_region`, `load_city`, `exit_to_region` and `run_game_command`. |
 | `AllowCheats` | `1` | `0` removes `run_cheat` and refuses the commands of other DLL plugins in `run_game_command`. |
 | `AllowBuild` | `1` | `0` removes `place_zone`, `place_lot`, `place_network`, `demolish`, `place_flora` and `set_terrain`, and refuses the build commands of `run_game_command`. |
 | `AllowDangerousCommands` | `0` | `1` lets `run_game_command` run the dangerous game commands (quit, scripts, browser, files at any path, window commands). `CreateException` is never run. |
@@ -532,8 +534,9 @@ A typical balance test, as an assistant would run it:
 ```
 
 - **Game objects are touched only on the game thread.** The HTTP thread posts each request to a queue that a
-  framework tick service empties once per frame, also while the game is paused. If the game is minimized, loading or
-  showing a modal dialog, a request times out after 10 seconds.
+  framework tick service empties once per frame, also while the game is paused or shows a modal dialog. If the game is
+  minimized or loading, a request times out after 10 seconds. A request that opens a modal dialog also times out: the
+  reply then has the dialog in `open_dialogs`, and the game finishes the request when the dialog closes.
 - **One request at a time.** While `wait_months` runs (up to `timeout_seconds`), other calls wait.
 - **Monthly values are the game's own estimates.** The department totals of the budget window update at the start
   of each game month.
@@ -659,7 +662,7 @@ Dependabot proposes updates of the actions to `master` once a month.
 | No `SC4MCP.log` | The DLL is not in the top level of Plugins, or the game is not 1.1.641. |
 | Log says "Cannot listen on 127.0.0.1:8765" | Another program uses 8765: set another `Port` and update the client URL. |
 | Tools return "No city is open" | Open a city: the region view has no city to read. |
-| Tools time out after 10 s | The game is minimized, loading, or showing a dialog. Bring it to the front. |
+| Tools time out after 10 s | The game is minimized or loading: bring it to the front. If the reply has `open_dialogs`, close the dialog with `press_dialog_button`. |
 | Claude Desktop does not list the tools | Add the server through `mcp-remote` (not as a custom connector), then restart Claude Desktop completely. |
 | ChatGPT says "Unsafe URL" | ChatGPT web cannot reach `127.0.0.1`: use a desktop client (see [Assistants in the cloud](#assistants-in-the-cloud-chatgpt-web-claudeai)). |
 | VS Code tries to run a command | `"type": "http"` is missing, or the entry is under `mcpServers` instead of `servers`. |

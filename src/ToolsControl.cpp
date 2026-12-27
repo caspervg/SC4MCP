@@ -385,6 +385,8 @@ namespace
 	{
 		cISC4AppPtr app;
 		if (!app || !app->GetCity()) return NoCity();
+		// The game would open its "Saving Disabled" box, which waits for a click.
+		if (app->GetCity()->IsSaveDisabled()) return Error("The game does not allow a save now (usually a disaster is running). Nothing was saved: try again when it is over.");
 		const bool requested = app->RequestSaveCity(false, false);
 		McpLog::Write("save_city: %s", requested ? "requested" : "refused");
 		return json{ {"requested", requested}, {"note", "The game saves the city on its next frames, as with Ctrl+S."} };
