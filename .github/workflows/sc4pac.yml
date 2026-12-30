@@ -17,7 +17,7 @@ jobs:
     environment: sc4pac
     concurrency: sc4pac-${{ vars.SC4PAC_ASSET_ID }}
     steps:
-      - uses: caspervg/sc4pac-release-action@cfe7e6f3f135fc594a6ed6fc034e4c47ebef9690 # main
+      - uses: caspervg/sc4pac-release-action@cfe7e6f3f135fc594a6ed6fc034e4c47ebef9690 # v1.2.0
         with:
           channel: ${{ vars.SC4PAC_CHANNEL || 'sebamarynissen/simtropolis-channel' }}
           asset-id: ${{ vars.SC4PAC_ASSET_ID }}
